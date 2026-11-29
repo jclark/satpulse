@@ -1,5 +1,6 @@
 ---
-title: Limitations in the PTP support of the Raspberry Pi CM4/CM5
+title: Limitations in the PTP support on the Raspberry Pi CM4/CM5
+date: 2026-11-29 17:30:00 +0700
 ---
 
 The Raspberry Pi CM4 and CM5 have a SYNC_OUT pin, which is brought out onto the official IO boards.
@@ -101,14 +102,15 @@ The use of a slow MDIO bus shows up in a number of ways.
 
 ## Packet timestamping
 
+{: start="5"}
 5. The PHY cannot timestamp PTP 2.1 messages. LinuxPTP 4.x sends PTP 2.1 messages by default;
    the workaround is to specify `ptp_minor_version 0` in the ptp4l configuration.
 
 6. The driver does not compensate for packet ingress/egress latency.
    You can see this by connecting a CM4/CM5 back to back to a NIC with properly calibrated timestamping,
-   such as an Intel i210 or i226: the path delay will be about 135 ns instead of close to 0.
+   such as an Intel i210 or i226: the path delay minus the cable delay will be about 132 ns instead of 0.
    Left uncorrected, this will result in a PTP client of a CM4/CM5 grandmaster being ahead by about 132 ns.
-   I estimate ingress latency at 265.
+   I estimate ingress latency at 265 ns.
    The fix is to add `ingressLatency 265` to the ptp4l options.
    (The default egress latency of zero does not need changing.)
    The estimate is accurate to within 10 ns or so.
@@ -120,6 +122,7 @@ The use of a slow MDIO bus shows up in a number of ways.
 
 ## External timestamping
 
+{: start="8"}
 8. When the timestamper detects a pulse, it does not raise an interrupt.
    This requires the driver to periodically poll for timestamps.
    The driver does this once every 0.25 seconds.
@@ -152,6 +155,7 @@ The use of a slow MDIO bus shows up in a number of ways.
 
 ## Periodic output
 
+{: start="11"}
 11. The PHY supports periodic output but only through the same SYNC_OUT pin used for external timestamping.
     (The CM4 also brings out the SYNC_IN pin but that cannot properly timestamp pulses and is not supported by the driver.)
     There are some important measurements that need both pins at once: in particular, jumpering SYNC_OUT to SYNC_IN
@@ -174,6 +178,7 @@ The use of a slow MDIO bus shows up in a number of ways.
 
 ## Other hardware issues
 
+{: start="13"}
 13. Broadcom's documentation is not available publicly.
     This makes it more difficult to fix problems than it might be.
     I got an AI agent to do some reverse engineering and
@@ -205,6 +210,7 @@ The use of a slow MDIO bus shows up in a number of ways.
 
 ## Kernel problems
 
+{: start="17"}
 17. The PTP clock is not attached to its network interface until the network interface is up.
     With ts2phc this can lead to an error on boot: interface eth0 does not have a PHC.
     In SatPulse, I work around this by using netlink to wait for the interface to be administratively up,
