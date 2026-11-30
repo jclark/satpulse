@@ -54,7 +54,10 @@ Above all, be consistent in style with the existing man pages.
   overrides an environment variable).
 - Use the vocabulary the pages have already established for a
   concept, and expand an abbreviation at first use in a page:
-  "pulse-per-second (PPS)".
+  "pulse-per-second (PPS)". Before naming something the pages
+  already describe, search them for the term they use, and never
+  introduce a synonym: "synchronized PHC", not "disciplined PHC";
+  "samples sent to an NTP daemon", not "NTP samples".
 
 ## Writing style
 
@@ -149,7 +152,10 @@ section, and keys are a `*` bullet list of the form
 `` `key` - a <type> giving ... ``, with clauses joined by
 semicolons rather than separate sentences. Follow it exactly when
 adding keys; per `time/app/daemon/CLAUDE.md`, TOML option changes
-must update this page in the same change.
+must update this page in the same change. The `description` strings
+in `configs/config-schema.json` and the comments in
+`configs/satpulse.toml` describe the same keys, so they use this
+page's terms.
 
 ## SEE ALSO
 
