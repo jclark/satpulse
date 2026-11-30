@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs a js/wasm binary under Node.js for go test -exec. It is Go's own
+# go_js_wasm_exec plus exit.js, which works around a Node.js exit deadlock.
+dir=$(cd "$(dirname "$0")" && pwd)
+exec node --stack-size=8192 --require "$dir/exit.js" "$(go env GOROOT)/lib/wasm/wasm_exec_node.js" "$@"

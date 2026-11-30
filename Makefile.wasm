@@ -28,7 +28,7 @@ test-browser: test-assets
 	npm --prefix webui/packages/e2e run e2e -- --project=workbench-wasm
 
 test-go:
-	env GOOS=js GOARCH=wasm go test -tags '$(WASM_TAGS)' -exec "$$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/satpulsewbwasm
+	env GOOS=js GOARCH=wasm go test -tags '$(WASM_TAGS)' -exec "$(CURDIR)/cmd/satpulsewbwasm/testexec/go_js_wasm_exec" ./cmd/satpulsewbwasm
 
 benchmark: test-assets
 	npm --prefix webui/packages/e2e run benchmark
