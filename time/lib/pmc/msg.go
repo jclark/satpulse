@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"sync/atomic"
+
+	"github.com/jclark/satpulse/time/lib/ptp"
 )
 
 type MgmtMsg interface {
@@ -31,8 +33,8 @@ func (m *MgmtMsgWithValue[V]) Value() any {
 }
 
 type MgmtMsgPrefix struct {
-	Header
-	TargetPortIdentity   PortIdentity
+	ptp.Header
+	TargetPortIdentity   ptp.PortIdentity
 	StartingBoundaryHops uint8
 	BoundaryHops         uint8
 	ActionField          Action
@@ -42,43 +44,6 @@ type MgmtMsgPrefix struct {
 }
 
 const SizeofMgmtMsgPrefix = 52
-
-type Header struct {
-	MajorSdoIDMessageType uint8
-	Version               uint8
-	MessageLength         uint16
-	DomainNumber          uint8
-	MinorSdoID            uint8
-	FlagField             uint16
-	CorrectionField       uint64
-	MessageTypeSpecific   uint32
-	SourcePortIdentity    PortIdentity
-	SequenceID            uint16
-	ControlField          Control
-	LogMessageInterval    uint8
-}
-
-func (h *Header) SetMessageType(mt MessageType) {
-	h.MajorSdoIDMessageType &^= 0x0f
-	h.MajorSdoIDMessageType |= uint8(mt) & 0x0f
-}
-
-func (h *Header) SetMajorSdoID(id uint8) {
-	h.MajorSdoIDMessageType &^= 0xf0
-	h.MajorSdoIDMessageType |= id << 4
-}
-
-type MessageType uint8
-
-const (
-	MessageTypeMgmt MessageType = 0xD
-)
-
-type Control uint8
-
-const (
-	ControlMgmt Control = 0x4
-)
 
 type Action uint8
 
@@ -228,13 +193,13 @@ func initPrefix(p *MgmtMsgPrefix, action Action) {
 	initHeader(&p.Header)
 	// MgmtBody
 	p.ActionField = action
-	p.TargetPortIdentity = AnyPortIdentity()
+	p.TargetPortIdentity = ptp.AnyPortIdentity()
 	p.TLVType = TLVTypeMgmt
 	// length will be fixed by MarshalBinary
 }
 
-func initHeader(h *Header) {
-	h.SetMessageType(MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
+func initHeader(h *ptp.Header) {
+	h.SetMessageType(ptp.MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
 	// MessageLength is filled in by MarshalBinary
 	h.Version = 0x12 // PTPv2.1
 	// Using non-zero value for ControlField is a legacy thing
@@ -249,7 +214,7 @@ func NewMgmtErrorStatusMsg(mes MgmtErrorStatus) *MgmtErrorStatusMsg {
 	initHeader(&msg.Header)
 	// MgmtBody
 	msg.ActionField = ActionResponse // or AcknowledgeAction?
-	msg.TargetPortIdentity = AnyPortIdentity()
+	msg.TargetPortIdentity = ptp.AnyPortIdentity()
 	msg.TLVType = TLVTypeMgmtErrorStatus
 	// LengthField is filled in by MarshalBinary
 	msg.V = mes

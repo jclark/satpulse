@@ -3,6 +3,8 @@ package pmc
 import (
 	"slices"
 	"testing"
+
+	"github.com/jclark/satpulse/time/lib/ptp"
 )
 
 var header string = "\x0d\x12\x00\x3e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x31\x4d\x00\x00\x00\x7f"
@@ -13,13 +15,13 @@ var grandmaster_settings_np string = "\x06\x23\xff\xff\x00\x25\x1c\xa0"
 var msg = header + body + tlv + grandmaster_settings_np
 
 var gsmData = GrandmasterSettings{
-	ClockQuality: ClockQuality{
+	ClockQuality: ptp.ClockQuality{
 		ClockClass:              0x6,
 		ClockAccuracy:           0x23,
 		OffsetScaledLogVariance: 0xFFFF,
 	},
 	UTCOffset:  37,
-	TimeFlags:  CurrentUTCOffsetValid | PTPTimescale | TimeTraceable,
+	TimeFlags:  ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | ptp.TimeTraceable,
 	TimeSource: 0xA0, // what is this?
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jclark/satpulse/gps/app/cmd"
 	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/spf13/pflag"
 )
 
@@ -93,16 +94,16 @@ func createMsg(cmdName string, args []string) (pmc.MgmtMsg, func(string) string,
 	offsetScaledLogVariance := flags.Uint("offset-scaled-log-variance", 0xFFFF, "offset scaled log variance")
 	timeSource := hexUint8Flag(flags, "time-source", 0x20, "time source")
 	timeBoolFlags := map[string]*struct {
-		flag  pmc.TimeFlags
+		flag  ptp.TimeFlags
 		usage string
 		set   bool
 	}{
-		"leap61":              {usage: "positive leap second at end of current UTC day", flag: pmc.Leap61},
-		"leap59":              {usage: "negative leap second at end of current UTC day", flag: pmc.Leap59},
-		"utc-offset-valid":    {usage: "current UTC offset is traceable", flag: pmc.CurrentUTCOffsetValid},
-		"ptp-timescale":       {usage: "use PTP timescale", flag: pmc.PTPTimescale},
-		"time-traceable":      {usage: "time is traceable", flag: pmc.TimeTraceable},
-		"frequency-traceable": {usage: "frequency is traceable", flag: pmc.FrequencyTraceable},
+		"leap61":              {usage: "positive leap second at end of current UTC day", flag: ptp.Leap61},
+		"leap59":              {usage: "negative leap second at end of current UTC day", flag: ptp.Leap59},
+		"utc-offset-valid":    {usage: "current UTC offset is traceable", flag: ptp.CurrentUTCOffsetValid},
+		"ptp-timescale":       {usage: "use PTP timescale", flag: ptp.PTPTimescale},
+		"time-traceable":      {usage: "time is traceable", flag: ptp.TimeTraceable},
+		"frequency-traceable": {usage: "frequency is traceable", flag: ptp.FrequencyTraceable},
 	}
 	for name, f := range timeBoolFlags {
 		flags.BoolVar(&f.set, name, false, f.usage)
@@ -129,9 +130,9 @@ func createMsg(cmdName string, args []string) (pmc.MgmtMsg, func(string) string,
 	var gs pmc.GrandmasterSettings
 	gs.UTCOffset = int16(*utcOffset)
 	gs.ClockQuality.ClockClass = uint8(*clockClass)
-	gs.ClockQuality.ClockAccuracy = pmc.ClockAccuracy(*clockAccuracy)
+	gs.ClockQuality.ClockAccuracy = ptp.ClockAccuracy(*clockAccuracy)
 	gs.ClockQuality.OffsetScaledLogVariance = uint16(*offsetScaledLogVariance)
-	gs.TimeSource = pmc.TimeSource(uint8(*timeSource))
+	gs.TimeSource = ptp.TimeSource(uint8(*timeSource))
 	for _, f := range timeBoolFlags {
 		if f.set {
 			gs.TimeFlags |= f.flag
@@ -148,10 +149,10 @@ func printGrandmasterSettings(f *os.File, gs pmc.GrandmasterSettings) {
 	fmt.Fprintf(f, "offsetScaledLogVariance: 0x%04x\n", gs.ClockQuality.OffsetScaledLogVariance)
 	fmt.Fprintf(f, "timeSource: %s (%s)\n", gs.TimeSource.String(), gs.TimeSource.Description())
 	fmt.Fprintf(f, "utcOffset: %d\n", gs.UTCOffset)
-	fmt.Fprintf(f, "utcOffsetValid: %v\n", gs.TimeFlags&pmc.CurrentUTCOffsetValid != 0)
-	fmt.Fprintf(f, "ptpTimescale: %v\n", gs.TimeFlags&pmc.PTPTimescale != 0)
-	fmt.Fprintf(f, "timeTraceable: %v\n", gs.TimeFlags&pmc.TimeTraceable != 0)
-	fmt.Fprintf(f, "frequencyTraceable: %v\n", gs.TimeFlags&pmc.FrequencyTraceable != 0)
-	fmt.Fprintf(f, "leap61: %v\n", gs.TimeFlags&pmc.Leap61 != 0)
-	fmt.Fprintf(f, "leap59: %v\n", gs.TimeFlags&pmc.Leap59 != 0)
+	fmt.Fprintf(f, "utcOffsetValid: %v\n", gs.TimeFlags&ptp.CurrentUTCOffsetValid != 0)
+	fmt.Fprintf(f, "ptpTimescale: %v\n", gs.TimeFlags&ptp.PTPTimescale != 0)
+	fmt.Fprintf(f, "timeTraceable: %v\n", gs.TimeFlags&ptp.TimeTraceable != 0)
+	fmt.Fprintf(f, "frequencyTraceable: %v\n", gs.TimeFlags&ptp.FrequencyTraceable != 0)
+	fmt.Fprintf(f, "leap61: %v\n", gs.TimeFlags&ptp.Leap61 != 0)
+	fmt.Fprintf(f, "leap59: %v\n", gs.TimeFlags&ptp.Leap59 != 0)
 }

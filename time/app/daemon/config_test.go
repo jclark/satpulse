@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/jclark/satpulse/gps/app/gpsio"
-	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptp"
 )
 
 const configsDir = "../../../configs"
@@ -461,25 +461,25 @@ func TestPTPConfigClockQuality(t *testing.T) {
 	tests := []struct {
 		name      string
 		modify    func(*PTPConfig)
-		expect    pmc.ClockQuality
+		expect    ptp.ClockQuality
 		expectErr bool
 	}{
 		{
 			name:   "defaults",
 			modify: func(cfg *PTPConfig) {},
-			expect: pmc.ClockQuality{
-				ClockClass:              pmc.ClockClassSyncPrimaryRef,
-				ClockAccuracy:           pmc.ClockAccuracyWithin250ns,
-				OffsetScaledLogVariance: pmc.OffsetScaledLogVarianceUnknown,
+			expect: ptp.ClockQuality{
+				ClockClass:              ptp.ClockClassSyncPrimaryRef,
+				ClockAccuracy:           ptp.ClockAccuracyWithin250ns,
+				OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
 			},
 		},
 		{
 			name:   "100ns accuracy",
 			modify: func(cfg *PTPConfig) { cfg.ClockAccuracy = 100 },
-			expect: pmc.ClockQuality{
-				ClockClass:              pmc.ClockClassSyncPrimaryRef,
-				ClockAccuracy:           pmc.ClockAccuracyWithin100ns,
-				OffsetScaledLogVariance: pmc.OffsetScaledLogVarianceUnknown,
+			expect: ptp.ClockQuality{
+				ClockClass:              ptp.ClockClassSyncPrimaryRef,
+				ClockAccuracy:           ptp.ClockAccuracyWithin100ns,
+				OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
 			},
 		},
 		{
@@ -500,19 +500,19 @@ func TestPTPConfigClockQuality(t *testing.T) {
 		{
 			name:   "explicit offsetScaledLogVariance",
 			modify: func(cfg *PTPConfig) { cfg.OffsetScaledLogVariance = 0x8000 },
-			expect: pmc.ClockQuality{
-				ClockClass:              pmc.ClockClassSyncPrimaryRef,
-				ClockAccuracy:           pmc.ClockAccuracyWithin250ns,
+			expect: ptp.ClockQuality{
+				ClockClass:              ptp.ClockClassSyncPrimaryRef,
+				ClockAccuracy:           ptp.ClockAccuracyWithin250ns,
 				OffsetScaledLogVariance: 0x8000,
 			},
 		},
 		{
 			name:   "allanDeviation",
 			modify: func(cfg *PTPConfig) { cfg.AllanDeviation = 1e-9 },
-			expect: pmc.ClockQuality{
-				ClockClass:              pmc.ClockClassSyncPrimaryRef,
-				ClockAccuracy:           pmc.ClockAccuracyWithin250ns,
-				OffsetScaledLogVariance: pmc.AdevToOffsetScaledLogVariance(1e-9, 1.0),
+			expect: ptp.ClockQuality{
+				ClockClass:              ptp.ClockClassSyncPrimaryRef,
+				ClockAccuracy:           ptp.ClockAccuracyWithin250ns,
+				OffsetScaledLogVariance: ptp.AdevToOffsetScaledLogVariance(1e-9, 1.0),
 			},
 		},
 		{

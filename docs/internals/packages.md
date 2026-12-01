@@ -248,7 +248,9 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 These packages are reusable libraries for time synchronization. They are in the library layer.
 
-`time/lib/pmc` implements a PTP management client.
+`time/lib/ptp` defines IEEE 1588 data types and the common PTP message header.
+
+`time/lib/pmc` implements a PTP management client. It uses `time/lib/ptp` for the data types and header shared with other PTP messages.
 
 `time/lib/ifwait` uses the Linux kernel's netlink subsystem to wait for changes in a network interface's status.
 
