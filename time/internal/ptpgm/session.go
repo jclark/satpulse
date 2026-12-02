@@ -28,11 +28,14 @@ type GeneralTx interface {
 
 // Net holds the transports for one period during which the network is up:
 // the event socket for receiving, the socket for sending Sync with TX
-// timestamps, and the general socket.
+// timestamps, and the general socket. ReopenTx opens a new socket for
+// sending Sync, for when the kernel does not support explicit TX timestamp
+// keys and a Sync fails (see txts).
 type Net struct {
-	Rx  EventRx
-	Tx  txts.Conn
-	Gen GeneralTx
+	Rx       EventRx
+	Tx       txts.Conn
+	ReopenTx func() (txts.Conn, error)
+	Gen      GeneralTx
 }
 
 // netSession runs the components that serve PTP on the network for one
@@ -69,7 +72,7 @@ func startNetSession(ctx context.Context, n *Net, txTimestampTimeout time.Durati
 		cancel:     cancel,
 		rx:         n.Rx,
 		rxCh:       make(chan rxPacket),
-		syncs:      txts.NewSender(n.Tx, txTimestampTimeout, lg),
+		syncs:      txts.NewSender(n.Tx, n.ReopenTx, txTimestampTimeout, lg),
 		syncEvents: make(chan txts.Event),
 		genCh:      make(chan []byte, genQueueLen),
 	}

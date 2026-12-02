@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/jclark/satpulse/gps/ptime"
 	"golang.org/x/sys/unix"
@@ -164,15 +165,17 @@ func (c *RxConn) Close() error {
 }
 
 // TxConn sends UDP datagrams and reads their hardware TX timestamps from the
-// socket error queue. Each datagram sent is given a key, and its timestamp
-// is reported with the same key. Send may be called concurrently with
+// socket error queue. Each datagram sent has a key, and its timestamp is
+// reported with the same key. Send may be called concurrently with
 // TimestampAvailable and ReadTimestamp, but each method must not be called
 // concurrently with itself, and Close only after all calls have returned.
 type TxConn struct {
-	fd      int
-	dst     *unix.SockaddrInet4
-	nextKey uint32
-	oob     []byte
+	fd         int
+	dst        *unix.SockaddrInet4
+	noExplicit bool   // the kernel rejected SCM_TS_OPT_ID
+	nextKey    uint32 // the socket counter's next key, used when noExplicit
+	cmsg       []byte
+	oob        []byte
 }
 
 // DialTx creates a UDP IPv4 socket bound to ifname for hardware-timestamped
@@ -195,9 +198,10 @@ func DialTx(ifname string, dst netip.AddrPort) (*TxConn, error) {
 		return nil, fmt.Errorf("sockts.DialTx(%s): %w", ifname, err)
 	}
 	return &TxConn{
-		fd:  fd,
-		dst: &unix.SockaddrInet4{Port: int(dst.Port()), Addr: dst.Addr().As4()},
-		oob: make([]byte, 256),
+		fd:   fd,
+		dst:  &unix.SockaddrInet4{Port: int(dst.Port()), Addr: dst.Addr().As4()},
+		cmsg: make([]byte, unix.CmsgSpace(4)),
+		oob:  make([]byte, 256),
 	}, nil
 }
 
@@ -222,24 +226,54 @@ func configureTxSocket(fd int, ifname string, ifindex int) error {
 	return nil
 }
 
-// Send sends b without blocking and returns the key that
-// SOF_TIMESTAMPING_OPT_ID gives it: the number of datagrams sent before it
-// on the socket. If the socket's send buffer is full, it fails. A failed send may
-// still use up a key in the kernel, in which case the keys of later
-// timestamps are higher than those Send returned.
-func (c *TxConn) Send(b []byte) (key uint32, err error) {
-	for {
-		err = unix.Sendto(c.fd, b, unix.MSG_DONTWAIT, c.dst)
-		if !errors.Is(err, unix.EINTR) {
-			break
+// Send sends b without blocking, giving its TX timestamp key with an
+// SCM_TS_OPT_ID control message, and returns the key its timestamp will
+// carry. A kernel without SCM_TS_OPT_ID (before Linux 6.13) rejects the
+// control message with EINVAL. Send then sends b again without it, and from
+// then on returns the key that SOF_TIMESTAMPING_OPT_ID's per-socket counter
+// gives b: the number of datagrams sent before it on the socket. A failed
+// send may still use up a counter key in the kernel. If the socket's send
+// buffer is full, Send fails.
+func (c *TxConn) Send(b []byte, key uint32) (uint32, error) {
+	if !c.noExplicit {
+		h := (*unix.Cmsghdr)(unsafe.Pointer(&c.cmsg[0]))
+		h.Level = unix.SOL_SOCKET
+		h.Type = unix.SCM_TS_OPT_ID
+		h.SetLen(unix.CmsgLen(4))
+		binary.NativeEndian.PutUint32(c.cmsg[unix.CmsgLen(0):], key)
+		err := c.sendmsg(b, c.cmsg)
+		if err == nil {
+			return key, nil
 		}
-	}
-	if err != nil {
-		return 0, fmt.Errorf("sendto: %w", err)
+		if !errors.Is(err, unix.EINVAL) {
+			return 0, fmt.Errorf("sendmsg: %w", err)
+		}
+		if err := c.sendmsg(b, nil); err != nil {
+			return 0, fmt.Errorf("sendmsg: %w", err)
+		}
+		c.noExplicit = true
+	} else if err := c.sendmsg(b, nil); err != nil {
+		return 0, fmt.Errorf("sendmsg: %w", err)
 	}
 	key = c.nextKey
 	c.nextKey++
 	return key, nil
+}
+
+func (c *TxConn) sendmsg(b, oob []byte) error {
+	for {
+		err := unix.Sendmsg(c.fd, b, oob, c.dst, unix.MSG_DONTWAIT)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
+}
+
+// ExplicitKeys reports whether Send gives each datagram the key it was
+// passed. It is true until a send finds that the kernel does not support
+// SCM_TS_OPT_ID.
+func (c *TxConn) ExplicitKeys() bool {
+	return !c.noExplicit
 }
 
 // TimestampAvailable waits up to timeout for an entry in the error queue,

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jclark/satpulse/time/internal/ptpgm"
 	"github.com/jclark/satpulse/time/internal/ts"
+	"github.com/jclark/satpulse/time/internal/txts"
 	"github.com/jclark/satpulse/time/lib/ifwait"
 	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/jclark/satpulse/time/lib/sockts"
@@ -187,7 +188,14 @@ func openNet(ifname string) (*ptpgm.Net, error) {
 		tx.Close()
 		return nil, err
 	}
-	n := &ptpgm.Net{Rx: rx, Tx: tx, Gen: gen}
+	reopenTx := func() (txts.Conn, error) {
+		tx, err := sockts.DialTx(ifname, netip.AddrPortFrom(ptpMulticastAddr, ptpEventPort))
+		if err != nil {
+			return nil, err
+		}
+		return tx, nil
+	}
+	n := &ptpgm.Net{Rx: rx, Tx: tx, ReopenTx: reopenTx, Gen: gen}
 	if err := sockts.EnableHW(ifname, sockts.RxFilterPTPv2Event, sockts.RxFilterPTPv2L4Event); err != nil {
 		closeNet(n)
 		return nil, fmt.Errorf("enabling hardware timestamping on %s: %w", ifname, err)

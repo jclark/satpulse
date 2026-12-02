@@ -224,7 +224,7 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP grandmaster server: its loop is the only goroutine that uses the instance and only routes events between it and the components that do the I/O (a management server, and a network session of event receiver, `time/internal/txts` Sync sender and general writer).
 
-`time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers, matching the keys the kernel gives the timestamps to the datagrams sent, and reporting a datagram whose timestamp does not arrive within a timeout. It is built on `time/lib/sockts`.
+`time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers, and reports a datagram whose timestamp does not arrive within a timeout. It matches timestamps to datagrams by key: keys it sets itself with `SCM_TS_OPT_ID` (Linux 6.13 and later), or on older kernels keys predicted from the socket's counter, reopening the socket after a failed send or a timeout. It is built on `time/lib/sockts`.
 
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 

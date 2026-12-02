@@ -5,6 +5,16 @@
 // error queue, identified by a key that SOF_TIMESTAMPING_OPT_ID gave the
 // datagram. A Sender turns that into events tagged with the caller's own
 // identifiers.
+//
+// From Linux 6.13, the sender sets each datagram's key with SCM_TS_OPT_ID,
+// so matching a timestamp to its datagram is exact. Before that, the key
+// comes from a per-socket counter and has to be predicted, and a failed send
+// or a missing timestamp can leave predictions and late timestamps out of
+// step. So without explicit keys a Sender accepts a timestamp only for the
+// key it predicted, and after a failed send or a timeout it reopens the
+// connection: the new socket's counter starts again, and late timestamps
+// are discarded with the old socket, as ptp4l does by reopening its sockets
+// after a missing TX timestamp.
 package txts
 
 import (
@@ -19,7 +29,10 @@ import (
 
 // Conn is the part of sockts.TxConn that a Sender uses.
 type Conn interface {
-	Send(b []byte) (key uint32, err error)
+	// Send sends b with key, and returns the key its timestamp will carry:
+	// key itself, or the socket counter's next key if ExplicitKeys is false.
+	Send(b []byte, key uint32) (uint32, error)
+	ExplicitKeys() bool
 	TimestampAvailable(timeout time.Duration) bool
 	ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error)
 	Close() error
@@ -34,13 +47,20 @@ type Event struct {
 	Err error
 }
 
-// ErrTimeout is the Err of an Event for a datagram whose TX timestamp did
-// not arrive within the timeout.
-var ErrTimeout = errors.New("TX timestamp did not arrive in time")
+var (
+	// ErrTimeout is the Err of an Event for a datagram whose TX timestamp
+	// did not arrive within the timeout.
+	ErrTimeout = errors.New("TX timestamp did not arrive in time")
+
+	// ErrReopened is the Err of an Event for a datagram still awaiting its
+	// TX timestamp when the connection was reopened.
+	ErrReopened = errors.New("connection reopened before TX timestamp arrived")
+)
 
 // Sender sends datagrams on a Conn and reports their TX timestamps.
 type Sender struct {
 	conn    Conn
+	reopen  func() (Conn, error)
 	timeout time.Duration
 	lg      *slog.Logger
 	reqs    chan sendRequest
@@ -52,10 +72,12 @@ type sendRequest struct {
 }
 
 // NewSender returns a Sender that sends on conn and waits up to timeout for
-// each datagram's TX timestamp.
-func NewSender(conn Conn, timeout time.Duration, lg *slog.Logger) *Sender {
+// each datagram's TX timestamp. Without explicit keys, it replaces conn with
+// a Conn from reopen after a failed send or a timeout.
+func NewSender(conn Conn, reopen func() (Conn, error), timeout time.Duration, lg *slog.Logger) *Sender {
 	return &Sender{
 		conn:    conn,
+		reopen:  reopen,
 		timeout: timeout,
 		lg:      lg,
 		reqs:    make(chan sendRequest, 1),
@@ -74,7 +96,7 @@ func (s *Sender) Send(id uint16, b []byte) bool {
 }
 
 // readerPollTimeout bounds how long the reader waits for the error queue
-// before checking its context, and so how long stopping a Sender takes.
+// before checking its context, and so how long stopping a reader takes.
 const readerPollTimeout = 100 * time.Millisecond
 
 // rawTimestamp is an entry read from the error queue.
@@ -84,12 +106,16 @@ type rawTimestamp struct {
 	err error
 }
 
-// owner matches timestamps to the datagrams sent. It is used only by the
-// goroutine running Run.
+// owner matches timestamps to the datagrams sent, and owns the Conn. It is
+// used only by the goroutine running Run.
 type owner struct {
-	pending []pendingSend // in the order sent, so keys and deadlines increase
-	offset  uint32        // added to the keys Send returns to get the kernel's
-	events  []Event       // events to report
+	s           *Sender
+	conn        Conn    // nil if reopening failed
+	rd          *reader // reads conn's error queue
+	nextKey     uint32
+	pending     []pendingSend // in the order sent, so deadlines increase
+	events      []Event       // events to report
+	loggedNoExp bool
 }
 
 type pendingSend struct {
@@ -102,33 +128,27 @@ type pendingSend struct {
 // events, until ctx is canceled. It returns once its goroutines have
 // stopped, after closing the Conn.
 func (s *Sender) Run(ctx context.Context, events chan<- Event) {
-	ctx, cancel := context.WithCancel(ctx)
-	raw := make(chan rawTimestamp)
-	var wg sync.WaitGroup
-	wg.Go(func() { s.runReader(ctx, raw) })
-	defer func() {
-		cancel()
-		wg.Wait()
-		_ = s.conn.Close()
-	}()
-	var o owner
+	o := &owner{s: s, conn: s.conn}
+	o.rd = startReader(ctx, o.conn, s.lg)
+	defer o.closeConn()
 	timer := time.NewTimer(0)
 	timer.Stop()
 	for {
+		var raw <-chan rawTimestamp
+		if o.rd != nil {
+			raw = o.rd.raw
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case req := <-s.reqs:
-			key, err := s.conn.Send(req.b)
-			if err != nil {
-				o.events = append(o.events, Event{ID: req.id, Err: err})
-			} else {
-				o.sent(req.id, key, time.Now().Add(s.timeout))
-			}
+			o.send(ctx, req)
 		case r := <-raw:
 			o.timestamp(r)
 		case <-timer.C:
-			o.expire(time.Now())
+			if o.expire(time.Now()) && o.conn != nil && !o.conn.ExplicitKeys() {
+				o.reopenConn(ctx)
+			}
 		}
 		for _, ev := range o.events {
 			select {
@@ -146,19 +166,119 @@ func (s *Sender) Run(ctx context.Context, events chan<- Event) {
 	}
 }
 
-// runReader passes each entry of the error queue to the owner.
-func (s *Sender) runReader(ctx context.Context, out chan<- rawTimestamp) {
+func (o *owner) send(ctx context.Context, req sendRequest) {
+	if o.conn == nil {
+		o.reopenConn(ctx)
+		if o.conn == nil {
+			o.events = append(o.events, Event{ID: req.id, Err: errors.New("no connection to send on")})
+			return
+		}
+	}
+	key, err := o.conn.Send(req.b, o.nextKey)
+	o.nextKey++
+	explicit := o.conn.ExplicitKeys()
+	if !explicit && !o.loggedNoExp {
+		o.s.lg.Info("kernel does not support SCM_TS_OPT_ID; predicting TX timestamp keys")
+		o.loggedNoExp = true
+	}
+	if err != nil {
+		o.events = append(o.events, Event{ID: req.id, Err: err})
+		if !explicit {
+			o.reopenConn(ctx)
+		}
+		return
+	}
+	o.pending = append(o.pending, pendingSend{id: req.id, key: key, deadline: time.Now().Add(o.s.timeout)})
+}
+
+// timestamp reports the datagram whose key r has. A timestamp whose key is
+// not pending, such as a late one for a datagram that has timed out, is
+// dropped.
+func (o *owner) timestamp(r rawTimestamp) {
+	for i, p := range o.pending {
+		if p.key == r.key {
+			o.events = append(o.events, Event{ID: p.id, TS: r.ts, Err: r.err})
+			o.pending = append(o.pending[:i], o.pending[i+1:]...)
+			return
+		}
+	}
+}
+
+// expire reports the datagrams whose deadline has passed as timed out, and
+// reports whether there were any.
+func (o *owner) expire(now time.Time) bool {
+	n := 0
+	for n < len(o.pending) && !o.pending[n].deadline.After(now) {
+		o.events = append(o.events, Event{ID: o.pending[n].id, Err: ErrTimeout})
+		n++
+	}
+	o.pending = o.pending[n:]
+	return n > 0
+}
+
+// reopenConn replaces the Conn with a new one from reopen, reporting any
+// datagrams still pending as failed.
+func (o *owner) reopenConn(ctx context.Context) {
+	o.closeConn()
+	for _, p := range o.pending {
+		o.events = append(o.events, Event{ID: p.id, Err: ErrReopened})
+	}
+	o.pending = o.pending[:0]
+	conn, err := o.s.reopen()
+	if err != nil {
+		o.s.lg.Warn("cannot reopen the socket for TX timestamps", "err", err)
+		return
+	}
+	o.conn = conn
+	o.rd = startReader(ctx, conn, o.s.lg)
+}
+
+// closeConn stops the reader and then closes the Conn, so that the Conn is
+// never closed while the reader is using it.
+func (o *owner) closeConn() {
+	if o.rd != nil {
+		o.rd.stop()
+		o.rd = nil
+	}
+	if o.conn != nil {
+		_ = o.conn.Close()
+		o.conn = nil
+	}
+}
+
+// reader passes each entry of a Conn's error queue to the owner.
+type reader struct {
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	raw    chan rawTimestamp
+}
+
+func startReader(ctx context.Context, conn Conn, lg *slog.Logger) *reader {
+	ctx, cancel := context.WithCancel(ctx)
+	rd := &reader{cancel: cancel, raw: make(chan rawTimestamp)}
+	rd.wg.Go(func() { rd.run(ctx, conn, lg) })
+	return rd
+}
+
+// stop stops the reader and waits for it, which takes at most
+// readerPollTimeout.
+func (rd *reader) stop() {
+	rd.cancel()
+	rd.wg.Wait()
+}
+
+func (rd *reader) run(ctx context.Context, conn Conn, lg *slog.Logger) {
 	failing := false
 	for ctx.Err() == nil {
-		if !s.conn.TimestampAvailable(readerPollTimeout) {
+		if !conn.TimestampAvailable(readerPollTimeout) {
 			continue
 		}
 		for {
-			ts, key, ok, err := s.conn.ReadTimestamp()
+			ts, key, ok, err := conn.ReadTimestamp()
 			if !ok {
 				if err != nil {
 					if !failing {
-						s.lg.Warn("error reading TX timestamps", "err", err)
+						lg.Warn("error reading TX timestamps", "err", err)
 					}
 					failing = true
 					// The error queue stays readable, so wait before
@@ -173,49 +293,10 @@ func (s *Sender) runReader(ctx context.Context, out chan<- rawTimestamp) {
 			}
 			failing = false
 			select {
-			case out <- rawTimestamp{key: key, ts: ts, err: err}:
+			case rd.raw <- rawTimestamp{key: key, ts: ts, err: err}:
 			case <-ctx.Done():
 				return
 			}
 		}
 	}
-}
-
-func (o *owner) sent(id uint16, key uint32, deadline time.Time) {
-	o.pending = append(o.pending, pendingSend{id: id, key: key + o.offset, deadline: deadline})
-}
-
-// timestamp reports the datagram whose key r has. A key older than any
-// pending datagram's is for one that has timed out, and is dropped. A key
-// newer than the oldest pending datagram's but not pending means that a
-// failed send used up a key in the kernel: the keys are resynchronized and
-// the timestamp is taken as the oldest pending datagram's.
-func (o *owner) timestamp(r rawTimestamp) {
-	if len(o.pending) == 0 || int32(r.key-o.pending[0].key) < 0 {
-		return
-	}
-	i := 0
-	for i < len(o.pending) && o.pending[i].key != r.key {
-		i++
-	}
-	if i == len(o.pending) {
-		delta := r.key - o.pending[0].key
-		o.offset += delta
-		for j := range o.pending {
-			o.pending[j].key += delta
-		}
-		i = 0
-	}
-	o.events = append(o.events, Event{ID: o.pending[i].id, TS: r.ts, Err: r.err})
-	o.pending = append(o.pending[:i], o.pending[i+1:]...)
-}
-
-// expire reports the datagrams whose deadline has passed as timed out.
-func (o *owner) expire(now time.Time) {
-	n := 0
-	for n < len(o.pending) && !o.pending[n].deadline.After(now) {
-		o.events = append(o.events, Event{ID: o.pending[n].id, Err: ErrTimeout})
-		n++
-	}
-	o.pending = o.pending[n:]
 }

@@ -77,16 +77,17 @@ func newFakeTxConn(failOn int) *fakeTxConn {
 	return &fakeTxConn{failOn: failOn, ready: make(chan fakeTxTimestamp, 4)}
 }
 
-func (f *fakeTxConn) Send(_ []byte) (uint32, error) {
+func (f *fakeTxConn) Send(_ []byte, key uint32) (uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	key := uint32(f.n)
 	f.n++
 	if f.n != f.failOn {
 		f.ready <- fakeTxTimestamp{key: key, ts: testEpochTime.Add(time.Duration(f.n) * time.Second)}
 	}
 	return key, nil
 }
+
+func (f *fakeTxConn) ExplicitKeys() bool { return true }
 
 func (f *fakeTxConn) TimestampAvailable(timeout time.Duration) bool {
 	select {
