@@ -222,7 +222,9 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/timemsg` buffers recent GPS time messages from a receiver and provides methods to retrieve consecutive, second-aligned messages and pulse offset corrections for time synchronization. It receives messages from `time/internal/gpsevent` and provides them to `time/internal/phcsync`. It isolates `time/internal/phcsync` from the complexities of `gps/gpsprot`.
 
-`time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP grandmaster server: its loop is the only goroutine that uses the instance, and other goroutines do the socket I/O.
+`time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP grandmaster server: its loop is the only goroutine that uses the instance and only routes events between it and the components that do the I/O (a management server, and a network session of event receiver, `time/internal/txts` Sync sender and general writer).
+
+`time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers, matching the keys the kernel gives the timestamps to the datagrams sent, and reporting a datagram whose timestamp does not arrive within a timeout. It is built on `time/lib/sockts`.
 
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 
@@ -254,7 +256,7 @@ These packages are reusable libraries for time synchronization. They are in the 
 
 `time/lib/ptp` implements the PTP protocol for a grandmaster with one port, two-step and end-to-end, as `Instance`. An instance does no I/O and never reads the clock: the caller drives it with events (network up and down, ticks, TX timestamps, received messages, management requests) and sends the messages it returns.
 
-`time/lib/sockts` wraps Linux hardware packet timestamping (`SIOCSHWTSTAMP`, `SO_TIMESTAMPING_NEW`, `MSG_ERRQUEUE`) for UDP multicast sockets, returning raw hardware timestamps as `ptime.Time`.
+`time/lib/sockts` wraps Linux hardware packet timestamping (`SIOCSHWTSTAMP`, `SO_TIMESTAMPING_NEW`, `MSG_ERRQUEUE`) for UDP multicast sockets, returning raw hardware timestamps as `ptime.Time`. Like `time/phc`, it provides blocking primitives with timeouts and leaves cancellation and matching TX timestamps to sends to its callers.
 
 `time/lib/ifwait` uses the Linux kernel's netlink subsystem to wait for changes in a network interface's status.
 

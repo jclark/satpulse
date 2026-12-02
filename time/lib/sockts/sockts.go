@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"sync"
 	"syscall"
 	"time"
 
@@ -18,10 +17,6 @@ import (
 )
 
 var (
-	// ErrTimestampTimeout is returned when a TX hardware timestamp does not
-	// arrive within the requested timeout.
-	ErrTimestampTimeout = errors.New("TX hardware timestamp timed out")
-
 	// ErrNoTimestamp is returned when a packet or error-queue entry arrived
 	// without a raw hardware timestamp.
 	ErrNoTimestamp = errors.New("missing raw hardware timestamp")
@@ -169,16 +164,15 @@ func (c *RxConn) Close() error {
 }
 
 // TxConn sends UDP datagrams and reads their hardware TX timestamps from the
-// socket error queue. It must be used and closed by a single goroutine.
+// socket error queue. Each datagram sent is given a key, and its timestamp
+// is reported with the same key. Send may be called concurrently with
+// TimestampAvailable and ReadTimestamp, but each method must not be called
+// concurrently with itself, and Close only after all calls have returned.
 type TxConn struct {
-	fd     int
-	dst    *unix.SockaddrInet4
-	nextID uint32
-	oob    []byte
-
-	wakeMu     sync.Mutex
-	wakeFD     int
-	wakeClosed bool
+	fd      int
+	dst     *unix.SockaddrInet4
+	nextKey uint32
+	oob     []byte
 }
 
 // DialTx creates a UDP IPv4 socket bound to ifname for hardware-timestamped
@@ -200,16 +194,10 @@ func DialTx(ifname string, dst netip.AddrPort) (*TxConn, error) {
 		unix.Close(fd)
 		return nil, fmt.Errorf("sockts.DialTx(%s): %w", ifname, err)
 	}
-	wakeFD, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
-	if err != nil {
-		unix.Close(fd)
-		return nil, fmt.Errorf("sockts.DialTx: eventfd: %w", err)
-	}
 	return &TxConn{
-		fd:     fd,
-		dst:    &unix.SockaddrInet4{Port: int(dst.Port()), Addr: dst.Addr().As4()},
-		oob:    make([]byte, 256),
-		wakeFD: wakeFD,
+		fd:  fd,
+		dst: &unix.SockaddrInet4{Port: int(dst.Port()), Addr: dst.Addr().As4()},
+		oob: make([]byte, 256),
 	}, nil
 }
 
@@ -234,137 +222,67 @@ func configureTxSocket(fd int, ifname string, ifindex int) error {
 	return nil
 }
 
-// WriteTimestamped sends b and waits up to timeout (or ctx cancellation) for
-// its raw hardware TX timestamp on the socket error queue.
-func (c *TxConn) WriteTimestamped(ctx context.Context, b []byte, timeout time.Duration) (ptime.Time, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	c.drainErrQueue()
-	expectedID := c.nextID
+// Send sends b and returns the key that SOF_TIMESTAMPING_OPT_ID gives it:
+// the number of datagrams sent before it on the socket. A failed send may
+// still use up a key in the kernel, in which case the keys of later
+// timestamps are higher than those Send returned.
+func (c *TxConn) Send(b []byte) (key uint32, err error) {
 	for {
-		err := unix.Sendto(c.fd, b, 0, c.dst)
-		if errors.Is(err, unix.EINTR) {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
+		err = unix.Sendto(c.fd, b, 0, c.dst)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("sendto: %w", err)
+	}
+	key = c.nextKey
+	c.nextKey++
+	return key, nil
+}
+
+// TimestampAvailable waits up to timeout for an entry in the error queue,
+// and reports whether there is one.
+func (c *TxConn) TimestampAvailable(timeout time.Duration) bool {
+	fds := []unix.PollFd{{Fd: int32(c.fd), Events: unix.POLLERR}}
+	ts := unix.NsecToTimespec(timeout.Nanoseconds())
+	n, err := unix.Ppoll(fds, &ts, nil)
+	return err == nil && n == 1 && fds[0].Revents&unix.POLLERR != 0
+}
+
+// ReadTimestamp reads one TX timestamp from the error queue without
+// blocking. It returns ok false if there is none. An entry without a raw
+// hardware timestamp gives ErrNoTimestamp with ok true and the entry's key;
+// any other error means the error queue could not be read.
+func (c *TxConn) ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error) {
+	for {
+		_, oobn, _, _, err := unix.Recvmsg(c.fd, nil, c.oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
+		if err != nil {
+			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
+				return 0, 0, false, nil
 			}
-			continue
-		}
-		if err != nil {
-			return 0, fmt.Errorf("sendto: %w", err)
-		}
-		break
-	}
-	c.nextID++
-
-	stop := context.AfterFunc(ctx, c.signalWake)
-	defer stop()
-
-	deadline := time.Now().Add(timeout)
-	fds := []unix.PollFd{
-		{Fd: int32(c.fd), Events: unix.POLLERR},
-		{Fd: int32(c.wakeFD), Events: unix.POLLIN},
-	}
-
-	for {
-		rem := time.Until(deadline)
-		if rem <= 0 {
-			return 0, ErrTimestampTimeout
-		}
-		ts := unix.NsecToTimespec(rem.Nanoseconds())
-		fds[0].Revents = 0
-		fds[1].Revents = 0
-		n, err := unix.Ppoll(fds, &ts, nil)
-		if err != nil {
 			if errors.Is(err, unix.EINTR) {
-				if ctx.Err() != nil {
-					return 0, ctx.Err()
-				}
 				continue
 			}
-			return 0, fmt.Errorf("ppoll: %w", err)
+			return 0, 0, false, fmt.Errorf("recvmsg(MSG_ERRQUEUE): %w", err)
 		}
-		if fds[1].Revents&unix.POLLIN != 0 {
-			c.drainWake()
-			if err := ctx.Err(); err != nil {
-				return 0, err
-			}
+		ts, hasTS, ee, hasEE, err := parseErrQueue(c.oob[:oobn])
+		if err != nil {
+			return 0, 0, false, err
 		}
-		if n == 0 {
-			return 0, ErrTimestampTimeout
-		}
-		if fds[0].Revents&unix.POLLERR == 0 {
+		if !hasEE || ee.Origin != unix.SO_EE_ORIGIN_TIMESTAMPING {
 			continue
 		}
-		for {
-			_, oobn, _, _, err := unix.Recvmsg(c.fd, nil, c.oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
-			if err != nil {
-				if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
-					break
-				}
-				if errors.Is(err, unix.EINTR) {
-					continue
-				}
-				return 0, fmt.Errorf("recvmsg(MSG_ERRQUEUE): %w", err)
-			}
-			pktTS, hasTS, ee, hasEE, err := parseErrQueue(c.oob[:oobn])
-			if err != nil {
-				return 0, err
-			}
-			if !hasEE || ee.Origin != unix.SO_EE_ORIGIN_TIMESTAMPING {
-				continue
-			}
-			if int32(ee.Data-expectedID) < 0 {
-				// Late timestamp from a previously timed-out send; ignore.
-				continue
-			}
-			if ee.Data != expectedID {
-				// Resync if a prior failed sendto bumped sk_tskey.
-				c.nextID = ee.Data + 1
-			}
-			if !hasTS {
-				return 0, ErrNoTimestamp
-			}
-			return pktTS, nil
+		if !hasTS {
+			return 0, ee.Data, true, ErrNoTimestamp
 		}
+		return ts, ee.Data, true, nil
 	}
 }
 
-func (c *TxConn) drainErrQueue() {
-	for {
-		_, _, _, _, err := unix.Recvmsg(c.fd, nil, c.oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
-		if err != nil {
-			return
-		}
-	}
-}
-
-func (c *TxConn) signalWake() {
-	c.wakeMu.Lock()
-	defer c.wakeMu.Unlock()
-	if c.wakeClosed {
-		return
-	}
-	var one [8]byte
-	binary.NativeEndian.PutUint64(one[:], 1)
-	_, _ = unix.Write(c.wakeFD, one[:])
-}
-
-func (c *TxConn) drainWake() {
-	var buf [8]byte
-	_, _ = unix.Read(c.wakeFD, buf[:])
-}
-
-// Close closes the socket and internal wakeup eventfd.
-// Must be called from the same goroutine that calls WriteTimestamped, after
-// WriteTimestamped has returned.
+// Close closes the socket.
 func (c *TxConn) Close() error {
-	c.wakeMu.Lock()
-	c.wakeClosed = true
-	wakeErr := unix.Close(c.wakeFD)
-	c.wakeMu.Unlock()
-	sockErr := unix.Close(c.fd)
-	return errors.Join(sockErr, wakeErr)
+	return unix.Close(c.fd)
 }
 
 // DialMulticast returns a UDP IPv4 socket for multicast transmission on ifname

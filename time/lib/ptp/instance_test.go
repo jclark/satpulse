@@ -195,7 +195,7 @@ func TestSchedule(t *testing.T) {
 		},
 		{
 			name:       "timestamp",
-			event:      func() Output { return inst.SyncTimestamp(0, testEpochTime, true) },
+			event:      func() Output { return inst.SyncTimestamp(0, testEpochTime) },
 			expect:     []sentMsg{followUp(0, testEpochTime)},
 			expectNext: at(2 * time.Second),
 		},
@@ -206,12 +206,12 @@ func TestSchedule(t *testing.T) {
 			expectNext: at(3 * time.Second),
 		},
 		{
-			name:       "missed timestamp",
-			event:      func() Output { return inst.SyncTimestamp(1, 0, false) },
+			name:       "failed Sync",
+			event:      func() Output { inst.SyncFailed(1); return Output{} },
 			expectNext: at(3 * time.Second),
 		},
 		{
-			name:       "Sync after a missed timestamp",
+			name:       "Sync after a failed Sync",
 			event:      func() Output { return inst.Tick(at(3 * time.Second)) },
 			expect:     []sentMsg{sync(2)},
 			expectNext: at(4 * time.Second),
@@ -224,12 +224,12 @@ func TestSchedule(t *testing.T) {
 		},
 		{
 			name:       "stale timestamp",
-			event:      func() Output { return inst.SyncTimestamp(1, testEpochTime, true) },
+			event:      func() Output { return inst.SyncTimestamp(1, testEpochTime) },
 			expectNext: at(5 * time.Second),
 		},
 		{
 			name:       "late timestamp",
-			event:      func() Output { return inst.SyncTimestamp(2, testEpochTime+3000, true) },
+			event:      func() Output { return inst.SyncTimestamp(2, testEpochTime+3000) },
 			expect:     []sentMsg{followUp(2, testEpochTime+3000)},
 			expectNext: at(5 * time.Second),
 		},
@@ -250,7 +250,7 @@ func TestSchedule(t *testing.T) {
 		},
 		{
 			name:  "timestamp after network down",
-			event: func() Output { return inst.SyncTimestamp(3, testEpochTime, true) },
+			event: func() Output { return inst.SyncTimestamp(3, testEpochTime) },
 		},
 		{
 			name:  "Tick while down",

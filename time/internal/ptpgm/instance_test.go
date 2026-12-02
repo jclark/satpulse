@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -57,40 +56,98 @@ func (f *fakeEventRx) Close() error {
 	return nil
 }
 
-// fakeSyncTx timestamps the nth Sync at testEpochTime + n s, except that the
-// Sync numbered failOn gets no timestamp.
-type fakeSyncTx struct {
+// fakeTxConn is a txts.Conn that timestamps the nth Sync at
+// testEpochTime + n s, except that the Sync numbered failOn gets no
+// timestamp.
+type fakeTxConn struct {
+	mu     sync.Mutex
 	n      int
 	failOn int
+	ready  chan fakeTxTimestamp
+	queue  []fakeTxTimestamp
 	closed bool
 }
 
-func (f *fakeSyncTx) WriteTimestamped(_ context.Context, _ []byte, _ time.Duration) (ptime.Time, error) {
-	f.n++
-	if f.n == f.failOn {
-		return 0, errors.New("timed out")
-	}
-	return testEpochTime.Add(time.Duration(f.n) * time.Second), nil
+type fakeTxTimestamp struct {
+	key uint32
+	ts  ptime.Time
 }
 
-func (f *fakeSyncTx) Close() error {
+func newFakeTxConn(failOn int) *fakeTxConn {
+	return &fakeTxConn{failOn: failOn, ready: make(chan fakeTxTimestamp, 4)}
+}
+
+func (f *fakeTxConn) Send(_ []byte) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := uint32(f.n)
+	f.n++
+	if f.n != f.failOn {
+		f.ready <- fakeTxTimestamp{key: key, ts: testEpochTime.Add(time.Duration(f.n) * time.Second)}
+	}
+	return key, nil
+}
+
+func (f *fakeTxConn) TimestampAvailable(timeout time.Duration) bool {
+	select {
+	case r := <-f.ready:
+		f.mu.Lock()
+		f.queue = append(f.queue, r)
+		f.mu.Unlock()
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func (f *fakeTxConn) ReadTimestamp() (ptime.Time, uint32, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.queue) == 0 {
+		return 0, 0, false, nil
+	}
+	r := f.queue[0]
+	f.queue = f.queue[1:]
+	return r.ts, r.key, true, nil
+}
+
+func (f *fakeTxConn) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.closed = true
 	return nil
 }
 
+// fakeGeneralTx records the messages written. If block is non-nil, each
+// Write waits for it to be closed.
 type fakeGeneralTx struct {
+	mu     sync.Mutex
+	block  chan struct{}
 	sent   [][]byte
 	closed bool
 }
 
 func (f *fakeGeneralTx) Write(b []byte) (int, error) {
+	if f.block != nil {
+		<-f.block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.sent = append(f.sent, slices.Clone(b))
 	return len(b), nil
 }
 
 func (f *fakeGeneralTx) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.closed = true
 	return nil
+}
+
+func (f *fakeGeneralTx) isClosed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
 }
 
 // fakeMgmtConn is an in-memory net.PacketConn for the management socket.
@@ -196,7 +253,7 @@ func TestInstanceWorker(t *testing.T) {
 			InstanceWorker(ctx, inst, mgmt, netCh, 10*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		}()
 
-		rx, tx, gen := newFakeEventRx(), &fakeSyncTx{failOn: 2}, &fakeGeneralTx{}
+		rx, tx, gen := newFakeEventRx(), newFakeTxConn(2), &fakeGeneralTx{}
 		netEvent(netCh, &Net{Rx: rx, Tx: tx, Gen: gen})
 		var req ptpmsg.DelayReqMsg
 		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
@@ -232,7 +289,7 @@ func TestInstanceWorker(t *testing.T) {
 		time.Sleep(3100 * time.Millisecond)
 		synctest.Wait()
 		netEvent(netCh, nil)
-		if !tx.closed || !gen.closed {
+		if !tx.closed || !gen.isClosed() {
 			t.Errorf("transports not closed after the network went down")
 		}
 		// Syncs at 1, 2 and 3 s; the second has no timestamp, so has no
@@ -254,13 +311,13 @@ func TestInstanceWorker(t *testing.T) {
 		synctest.Wait()
 
 		// When it comes up again, the sequence numbers continue.
-		tx2, gen2 := &fakeSyncTx{}, &fakeGeneralTx{}
+		tx2, gen2 := newFakeTxConn(0), &fakeGeneralTx{}
 		netEvent(netCh, &Net{Rx: newFakeEventRx(), Tx: tx2, Gen: gen2})
 		time.Sleep(1100 * time.Millisecond)
 		synctest.Wait()
 		cancel()
 		<-done
-		if !tx2.closed || !gen2.closed {
+		if !tx2.closed || !gen2.isClosed() {
 			t.Errorf("transports not closed on shutdown")
 		}
 		select {

@@ -96,8 +96,8 @@ func LogIntervalDuration(logInterval int8) time.Duration {
 // Output holds the messages the caller must send after an event.
 type Output struct {
 	// Sync, if non-nil, is a Sync message to send on the event port. The
-	// caller must report its TX timestamp, or the failure to get one, with
-	// SyncTimestamp.
+	// caller must report its TX timestamp with SyncTimestamp, or the
+	// failure to get one with SyncFailed.
 	Sync    []byte
 	SyncSeq uint16   // the sequenceId of Sync
 	General [][]byte // messages to send on the general port
@@ -172,19 +172,26 @@ func nextDue(due, now time.Time, interval time.Duration) time.Time {
 	return next
 }
 
-// SyncTimestamp reports the TX timestamp of the Sync with sequenceId seq,
-// or with ok false that there is none. It returns the Follow_Up for that
-// Sync, unless ok is false or the Sync is no longer awaiting its timestamp.
-func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time, ok bool) Output {
+// SyncTimestamp reports the TX timestamp of the Sync with sequenceId seq.
+// It returns the Follow_Up for that Sync, or nothing if the Sync is no
+// longer awaiting its timestamp.
+func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time) Output {
 	var out Output
 	if !inst.syncPending || seq != inst.pendingSeq {
 		return out
 	}
 	inst.syncPending = false
-	if ok {
-		out.General = append(out.General, inst.buildFollowUp(seq, ts))
-	}
+	out.General = append(out.General, inst.buildFollowUp(seq, ts))
 	return out
+}
+
+// SyncFailed reports that the Sync with sequenceId seq could not be sent,
+// or that its TX timestamp did not arrive in time. It abandons that Sync,
+// so it gets no Follow_Up.
+func (inst *Instance) SyncFailed(seq uint16) {
+	if inst.syncPending && seq == inst.pendingSeq {
+		inst.syncPending = false
+	}
 }
 
 // EventMessage handles a message received on the event port, with its RX
