@@ -63,10 +63,11 @@ implementation in `ptpgm`.
 |---------|-------|------|
 | `time/lib/ptpmsg` | library | data types, header, message structs |
 | `time/lib/pmc` | library | management messages and client, and the server-side helpers |
-| `time/lib/sockts` | library (Linux) | hardware-timestamped UDP sockets |
+| `time/lib/sockts` | library (Linux) | primitives for hardware-timestamped UDP sockets |
 | `time/lib/ptp` | library | `Instance`, the protocol core |
-| `time/internal/ptpgm` | application | `Updater` and `PTP4LWorker` (satpulsed's side of the updates); `InstanceWorker`, which runs an `Instance` |
-| `time/phc` | library | driver flags for the CM4/CM5 limitations |
+| `time/internal/txts` | application | sending datagrams and reporting their TX timestamps |
+| `time/internal/ptpgm` | application | `Updater` and `PTP4LWorker` (satpulsed's side of the updates); `InstanceWorker` and its components, which run an `Instance` |
+| `time/phc` | domain | driver flags for the CM4/CM5 limitations |
 | `time/app/daemon` | command | `--ptp-server`, configuration, carrier watching and socket setup |
 
 There is no separate binary, command package or `time/app` package for the
@@ -223,8 +224,8 @@ it; it does no locking.
 
 It holds the configuration, the grandmaster settings
 (`pmc.GrandmasterSettings`), the Sync and Announce sequenceIds, the Sync
-awaiting its TX timestamp, and the times the next Sync and Announce are
-due. Roughly:
+awaiting its TX timestamp with its deadline, and the times the next Sync
+and Announce are due. Roughly:
 
 ```go
 // Config holds the settings an Instance runs with, after
@@ -240,23 +241,26 @@ type Config struct {
 	LogSyncInterval        int8
 	LogAnnounceInterval    int8
 	LogMinDelayReqInterval int8
+	TxTimestampTimeout     time.Duration
 	IngressLatency         time.Duration
 	EgressLatency          time.Duration
 }
 
 func NewInstance(cfg Config) *Instance
 
-// Output is what the caller must send after an event.
+// Output is what the caller must do after an event.
 type Output struct {
-	Sync    []byte   // if non-nil, send on the event socket and report its TX timestamp
-	SyncSeq uint16   // sequenceId of Sync
-	General [][]byte // send on the general socket
+	Sync       []byte   // if non-nil, send on the event port and report its TX timestamp
+	SyncSeq    uint16   // sequenceId of Sync
+	General    [][]byte // send on the general port
+	MissedSync bool     // a Sync's TX timestamp did not arrive in time
 }
 
 func (inst *Instance) NetworkUp(now time.Time) Output
 func (inst *Instance) NetworkDown()
 func (inst *Instance) Tick(now time.Time) Output
-func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time, ok bool) Output
+func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time) Output
+func (inst *Instance) SyncFailed(seq uint16)
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output
 func (inst *Instance) Management(req []byte) (reply []byte, changed bool, err error)
 func (inst *Instance) Next() time.Time
@@ -275,12 +279,17 @@ func (inst *Instance) GrandmasterSettings() pmc.GrandmasterSettings
   `Instance` keeps the monotonic reading of the `now` it is given (it
   never calls `UTC` or `Round(0)`), so `Next` is immune to steps of the
   wall clock.
+- The TX timestamp timeout is protocol state. A Sync awaiting its
+  timestamp has a deadline TxTimestampTimeout after the `now` at which it
+  was produced, and `Next` includes that deadline. A `Tick` at or after
+  the deadline abandons the Sync and reports it in `MissedSync`, so the
+  caller can log it. `SyncFailed` abandons the Sync at once, when the
+  caller could not send it.
 - A Sync that falls due while the previous one is still awaiting its
   timestamp is skipped. The Sync sequenceId advances with every Sync sent,
   whether or not a Follow_Up follows.
 - `SyncTimestamp` returns the Follow_Up when `seq` is the Sync awaiting its
-  timestamp and `ok` is true. A failed or stale result returns nothing; the
-  caller logs the miss.
+  timestamp. A timestamp for any other Sync is stale and returns nothing.
 - `EventMessage` returns a Delay_Resp for a Delay_Req in the configured
   domain, and nothing for anything else.
 - `Management` implements the handling described above. It returns a nil
@@ -290,6 +299,67 @@ func (inst *Instance) GrandmasterSettings() pmc.GrandmasterSettings
   fails only on a programmer error; `Instance` panics rather than returning
   such errors.
 
+## TX timestamps: `time/internal/txts`
+
+On Linux, a TX timestamp is not the result of a send. `sendto` returns
+once the packet is queued; the timestamp arrives later and independently
+on the socket's error queue, identified by the key that `OPT_ID` gave the
+packet. `time/internal/txts` turns that into a sender whose timestamps
+are reported as events tagged with the caller's own identifiers. It is not
+PTP-specific. It uses goroutines, so it is in the application layer, built
+on the `time/lib/sockts` primitives. Roughly:
+
+```go
+// Conn is the part of sockts.TxConn that a Sender uses; tests fake it.
+type Conn interface {
+	Send(b []byte) (key uint32, err error)
+	TimestampAvailable(timeout time.Duration) bool
+	ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error)
+	Close() error
+}
+
+// Event reports the TX timestamp of the datagram sent as ID, or Err if it
+// could not be sent or has no hardware timestamp.
+type Event struct {
+	ID  uint16
+	TS  ptime.Time
+	Err error
+}
+
+func NewSender(conn Conn) *Sender
+func (s *Sender) Run(ctx context.Context, events chan<- Event)
+func (s *Sender) Send(id uint16, b []byte)
+```
+
+A `Sender` has two goroutines:
+
+- **owner**: takes each datagram to send, calls `Send`, and records the
+  key the datagram was given against its identifier, before it handles
+  anything else. It matches each timestamp from the reader to an
+  identifier and reports an `Event`. Timestamps whose key it does not know
+  (late ones for datagrams no longer awaited) are dropped. The table of
+  keys is bounded, keeping only recent sends. A failed `sendto` is
+  reported at once as an `Event` with `Err`, and the owner handles the
+  key offset that a failed `sendto` can cause, as the earlier code did by
+  resyncing its counter.
+- **reader**: loops on `TimestampAvailable` with a short timeout, checking
+  its context between calls, and passes each (key, timestamp) from
+  `ReadTimestamp` to the owner.
+
+Because the owner records the key in the same step as the `sendto`, a
+timestamp that the reader passes on for that key is always matched after
+the key is known. `Send` hands the datagram to the owner without blocking
+(a buffer of 1 suffices, since at most one Sync is outstanding); a full
+buffer is reported as a failed send. `Send` and the timestamp primitives
+use the same fd from different goroutines, which the kernel allows. `Run`
+returns once both goroutines have stopped, and only then closes the
+`Conn`, so the fd is never closed while one of them is using it.
+Stopping waits at most the reader's poll timeout. Every send between the
+goroutines, and to `events`, also selects on the context.
+
+`txts` has no timeouts of its own: the `Instance` decides when a Sync's
+timestamp is too late.
+
 ## Running an instance: `ptpgm.InstanceWorker`
 
 `InstanceWorker` owns an `Instance` and runs it for the whole life of the
@@ -297,81 +367,60 @@ server process. Roughly:
 
 ```go
 func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn,
-	netCh <-chan NetEvent, txTimestampTimeout time.Duration, lg *slog.Logger)
+	netCh <-chan NetEvent, lg *slog.Logger)
 ```
 
-The network is reached through three small interfaces, which the
-`time/lib/sockts` types satisfy and tests replace with fakes:
+Its loop is the only goroutine that uses the `Instance`, and it only
+routes: it waits for an event, calls the corresponding `Instance` method,
+hands the resulting `Output` to the network session, resets its timer to
+`inst.Next()` (stopping it while `Next` is zero), and logs what the
+`Output` reports. It does no I/O, no matching and no goroutine lifecycle
+of its own. Each I/O component is its own type in its own file in
+`ptpgm`, with its own test:
 
-```go
-type EventRx interface {
-	Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err error)
-	Close() error
-}
-type SyncTx interface {
-	WriteTimestamped(ctx context.Context, b []byte, timeout time.Duration) (ptime.Time, error)
-	Close() error
-}
-type GeneralTx interface {
-	Write(b []byte) (int, error)
-	Close() error
-}
-```
-
-Its loop is the only goroutine that touches the `Instance`. It selects on
-the context, management requests, received event messages, Sync timestamp
-results, network events, and a timer set to `inst.Next()`, which it stops
-while `Next` is zero. It never blocks on I/O; the I/O is done by these
-goroutines:
-
-- **management reader** (whole run): reads the unixgram socket, sends each
-  request to the loop with a reply channel, and writes the reply itself.
-- **receiver** (while the network is up): reads the event socket and sends
-  each message and its RX timestamp to the loop.
-- **Sync transmitter** (while the network is up): takes a Sync from the
-  loop, calls `WriteTimestamped` with txTimestampTimeout, and sends the
-  result back. It alone uses and closes the `SyncTx`, as `sockts.TxConn`
-  requires. The channel from the loop has capacity 1: at most one Sync is
-  outstanding, but after sending a result the transmitter may not yet be
-  back at its receive when the loop dispatches the next Sync.
-- **general writer** (while the network is up): writes Follow_Up,
-  Delay_Resp and Announce from a buffered channel. The loop sends to it
-  without blocking; when the buffer is full the message is dropped and the
-  drop logged (rate limited), since a late Follow_Up or Delay_Resp is of no
-  use.
+- **management server** (whole run): reads the unixgram socket, delivers
+  each request to the loop with a reply channel, and writes the reply
+  itself.
+- **network session** (while the network is up): bundles the components
+  below for one period of carrier. It is started with the transports in a
+  network-up event and stopped as a unit; it signals when its transports
+  are closed.
+  - **event receiver**: reads the event socket and delivers each message
+    with its RX timestamp.
+  - **Sync sender**: a `txts.Sender` on the transmit socket, with the
+    sequenceId as identifier; its events go to the loop, which passes
+    them to `SyncTimestamp` or `SyncFailed`.
+  - **general writer**: writes Follow_Up, Delay_Resp and Announce from a
+    bounded queue. Handing it a message never blocks; when the queue is
+    full the message is dropped and the drop reported for logging, since
+    a late Follow_Up or Delay_Resp is of no use.
 
 The receiver does very little work per packet, so one goroutine is enough
 to start with. If it becomes a bottleneck, the next step is N receive
 sockets on port 319 with `SO_REUSEPORT`, each with its own goroutine, as
 ptp4u does.
 
-The loop does not read its channels while it waits for network goroutines
-to exit, and stops reading them on shutdown, so every send or receive
-between a goroutine and the loop also selects on the context that ends
-that goroutine: the network session's context for the receiver and the
-Sync transmitter, and the worker's context for the management reader,
-both when it sends a request and when it waits for the reply.
+The loop stops reading a component's channels when it stops the
+component, and on shutdown, so every send or receive between a
+component and the loop also selects on the context that ends the
+component: the network session's context for the receiver, the Sync
+sender and the writer, and the worker's context for the management
+server, both when it sends a request and when it waits for the reply.
 
-A network-up event carries the three transports. The loop starts the
-network goroutines on them and calls `inst.NetworkUp`. A network-down event
-makes it call `inst.NetworkDown` and stop the network goroutines: it
-cancels their context and closes the `EventRx` to unblock the receiver. Once
-they have exited and closed their transports, the worker signals the
-sender of the event, which waits for that before opening sockets again,
-because the event and general sockets bind ports 319 and 320 without
-`SO_REUSEADDR`. Results
-that arrive from goroutines of an earlier network session are discarded.
+A network-up event makes the loop start a network session and call
+`inst.NetworkUp`. A network-down event makes it call `inst.NetworkDown`
+and stop the session. Once the session's transports are closed, the worker
+signals the sender of the event, which waits for that before opening
+sockets again, because the event and general sockets bind ports 319 and
+320 without `SO_REUSEADDR`. Events from an earlier session are discarded.
 
 The worker does the logging the `Instance` cannot: rate-limited warnings
 for receive errors, missed TX timestamps, send errors and drops; an info
 message when a SET changes the settings; a debug message for an invalid
 management message. Transient errors never stop the server.
 
-On shutdown (the context is canceled), the worker stops every goroutine,
-closes the management socket and returns once they have all exited. On
-`TxConn`, cancellation signals the wakeup fd in `Ppoll`, so the Sync
-transmitter exits at once and closes its own raw fd (avoiding the Linux
-close-while-polling fd-reuse race).
+On shutdown (the context is canceled), the worker stops every component,
+closes the management socket and returns once they have all stopped.
 
 ## Sockets and hardware timestamping
 
@@ -380,15 +429,18 @@ and Meta's ptp4u; there are no raw or packet sockets.
 
 ### `time/lib/sockts`
 
-All use of `golang.org/x/sys/unix` for packet timestamping is in a new
-Linux-only library package, `time/lib/sockts`, in the way that `time/phc`
-encapsulates the PHC. `time/app/daemon` does not import x/sys/unix. The
-package is about hardware-timestamped UDP sockets, not PTP: it is the same
-kernel mechanism chrony uses for NTP hardware timestamping. The PTP
-specifics (ports, multicast group, receive filter) are arguments. Timestamps
-are returned as `ptime.Time`, as `phc.ReadExtts` does.
+All use of `golang.org/x/sys/unix` for packet timestamping is in a
+Linux-only library package, `time/lib/sockts`. It is a mild abstraction
+over Linux socket hardware timestamping, with nothing specific to PTP or
+to satpulse: it is the same kernel mechanism chrony uses for NTP hardware
+timestamping. The PTP specifics (ports, multicast group, receive filter)
+are arguments. Timestamps are returned as `ptime.Time`, as
+`phc.ReadExtts` does. `time/app/daemon` and `ptpgm` do not import
+x/sys/unix.
 
-Roughly:
+Like `time/phc`, it provides blocking primitives with timeouts and leaves
+cancellation, matching and policy to its callers: no contexts, no wakeup
+mechanism, no goroutines. Roughly:
 
 ```go
 // EnableHW enables hardware packet timestamping on an interface
@@ -399,13 +451,21 @@ func EnableHW(ifname string, rxFilters ...RxFilter) error
 func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error)
 func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err error)
 
-// TxConn sends datagrams and returns their hardware TX timestamps.
+// TxConn sends datagrams and reads their hardware TX timestamps.
 func DialTx(ifname string, dst netip.AddrPort) (*TxConn, error)
-func (c *TxConn) WriteTimestamped(ctx context.Context, b []byte, timeout time.Duration) (ptime.Time, error)
+func (c *TxConn) Send(b []byte) (key uint32, err error)
+func (c *TxConn) TimestampAvailable(timeout time.Duration) bool
+func (c *TxConn) ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error)
 
 // DialMulticast returns a plain UDP socket for multicast sends on ifname.
 func DialMulticast(ifname string, localPort int, dst netip.AddrPort) (*net.UDPConn, error)
 ```
+
+`TimestampAvailable` polls the error queue, like `phc.ExttsAvailable`.
+`ReadTimestamp` reads one error queue entry without blocking, like
+`phc.ReadExtts`, and returns `ok` false when the queue is empty. `Send`
+may be called concurrently with the other two; `Close` only after all
+have returned.
 
 Server mode calls `EnableHW` with HWTSTAMP_FILTER_PTP_V2_EVENT then
 HWTSTAMP_FILTER_PTP_V2_L4_EVENT, and HWTSTAMP_FILTER_ALL is accepted as the
@@ -425,18 +485,18 @@ Three sockets:
 2. **Sync transmit socket**, with `SO_TIMESTAMPING_NEW` (TX hardware, raw
    hardware, `OPT_TSONLY`, `OPT_ID`) and `IP_MULTICAST_IF`,
    `IP_MULTICAST_LOOP` off. This one is a plain file descriptor from
-   `unix.Socket`, used by the Sync transmitter alone: drain any stale
-   `MSG_ERRQUEUE` entries, `sendto`, then `unix.Ppoll` for `POLLERR` with
-   txTimestampTimeout (alongside an internal wakeup pipe/`eventfd` for
-   cancellation), then `recvmsg` with `MSG_ERRQUEUE`. Verify
-   `ee.Origin == unix.SO_EE_ORIGIN_TIMESTAMPING`, match `ee.Data` against the
-   socket's TX counter so a late timestamp from a previously timed-out Sync
-   cannot be paired with the next Follow_Up, and check that `ts[2]` is
-   non-zero. This is what ptp4u does. It is not a `net.UDPConn` because Go's
-   netpoller treats a wakeup that is only `EPOLLERR` as an error
-   (`netpollcheckerr` returns `pollErrNotPollable`), so waiting for the error
-   queue through the netpoller does not work. Sync therefore leaves from an
-   ephemeral source port rather than 319, which ptp4l clients accept.
+   `unix.Socket`. `Send` calls `sendto` and returns the key `OPT_ID` gives
+   the packet. `TimestampAvailable` calls `unix.Ppoll` for `POLLERR` with
+   the given timeout. `ReadTimestamp` calls `recvmsg` with
+   `MSG_ERRQUEUE|MSG_DONTWAIT`, skips entries whose
+   `ee.Origin != unix.SO_EE_ORIGIN_TIMESTAMPING`, and returns the key from
+   `ee.Data`, with an error when the raw hardware timestamp (`ts[2]`) is
+   zero. This is the mechanism ptp4u uses. It is not a `net.UDPConn`
+   because Go's netpoller treats a wakeup that is only `EPOLLERR` as an
+   error (`netpollcheckerr` returns `pollErrNotPollable`), so waiting for
+   the error queue through the netpoller does not work. Sync therefore
+   leaves from an ephemeral source port rather than 319, which ptp4l
+   clients accept.
 3. **General socket**, destination port 320, `net.UDPConn`,
    `IP_MULTICAST_IF`, `IP_MULTICAST_LOOP` off, bound to local port 320 as
    ptp4l's is, with `SO_BINDTODEVICE` and without `SO_REUSEADDR`. Used only
@@ -518,8 +578,8 @@ latencies.
   rejected during validation, as is setting server-only `[ptp]` keys
   (`priority1`, `priority2`, `clockIdentity`) when `ptp.ptp4l` is used.
 - A portable function in `time/app/daemon` turns the configuration, the
-  interface's driver flags and its MAC address into a `ptp.Config`, the
-  worker's txTimestampTimeout, and the reasons for the chosen defaults,
+  interface's driver flags and its MAC address into a `ptp.Config`,
+  including txTimestampTimeout, and the reasons for the chosen defaults,
   which go in the startup log. It repeats the check that
   txTimestampTimeout is shorter than the Sync interval, for a defaulted
   value.
@@ -554,8 +614,8 @@ to handle it. The startup log reports the chosen values and why.
 A consequence is that with an Intel NIC the default is 1, so a server with
 Windows clients must set `ptpMinorVersion = 0` explicitly.
 
-The wait for a TX timestamp ends as soon as it arrives, so a long timeout
-costs nothing unless a timestamp is dropped. It must be positive and
+A Sync's Follow_Up goes out as soon as its TX timestamp arrives, so a
+long timeout costs nothing unless a timestamp is dropped. It must be positive and
 shorter than the Sync interval; a timeout that is not is a config error.
 
 ## Server mode in satpulsed
@@ -593,8 +653,9 @@ shorter than the Sync interval; a timeout that is not is a config error.
   `docs/man/satpulse.toml.5.md` for the new `[ptp]` and `[ptp.server]`
   keys; document `--ptp-server` and server mode in
   `docs/man/satpulsed.8.md`; add a howto section, entries in
-  `docs/internals/packages.md` for `time/lib/ptpmsg`, `time/lib/ptp` and
-  `time/lib/sockts`, an updated entry for `time/internal/ptpgm`, and a
+  `docs/internals/packages.md` for `time/lib/ptpmsg`, `time/lib/ptp`,
+  `time/lib/sockts` and `time/internal/txts`, an updated entry for
+  `time/internal/ptpgm`, and a
   NEWS entry.
 
 ## Testing
@@ -605,14 +666,24 @@ shorter than the Sync interval; a timeout that is not is a config error.
   deterministically and without fakes or `testing/synctest`: Delay_Resp
   from Delay_Req (copied fields, latency adjustment, domain filtering);
   Announce from the settings; Sync and Follow_Up pairing and sequenceIds;
-  missed, failed and stale TX timestamps; a Sync falling due while one is
-  outstanding; scheduling, including a late `Tick`; network up and down;
+  timestamps that arrive late, after the deadline, or for a failed send;
+  a Sync falling due while one is outstanding; scheduling, including the
+  timestamp deadline in `Next` and a late `Tick`; network up and down;
   the management handling (SET, GET with and without a dataField, unknown
   ID, RESPONSE ignored) with requests built by `pmc`.
-- `time/internal/ptpgm`: `InstanceWorker` in a `testing/synctest` bubble
-  with fake transports and an in-memory management connection: timed sends,
-  carrier loss and return with the sockets closed before the signal,
-  drops when the general writer is full, and shutdown.
+- `time/lib/sockts`: decoding of the timestamping control messages and
+  `sock_extended_err` against byte strings.
+- `time/internal/txts`: a `Sender` with a fake `Conn` in a
+  `testing/synctest` bubble: matching keys to identifiers, a timestamp
+  that reaches the owner just after its send, late timestamps dropped, a
+  failed `sendto` and the key offset after it, the bounded key table, and
+  stopping with the `Conn` closed only after both goroutines have stopped.
+- `time/internal/ptpgm`: each component on its own (the management server
+  answering requests; the general writer dropping when full; a network
+  session closing its transports when stopped), and `InstanceWorker`'s
+  routing in a `testing/synctest` bubble with fake components: timed
+  sends, carrier loss and return with the sockets closed before the
+  signal, and shutdown.
 - `time/app/daemon`: validation in both modes, the mode-specific
   requirements, resolution of the hardware-dependent defaults, and `-d`
   with `-p` rejected.
@@ -628,7 +699,8 @@ shorter than the Sync interval; a timeout that is not is a config error.
    responses).
 3. `time/lib/sockts`.
 4. `ptp.Instance`.
-5. `ptpgm.InstanceWorker`.
-6. `time/app/daemon`: `--ptp-server`, configuration and validation,
+5. `time/internal/txts`.
+6. `ptpgm.InstanceWorker` and its components.
+7. `time/app/daemon`: `--ptp-server`, configuration and validation,
    hardware-dependent defaults, server-mode wiring.
-7. systemd unit, packaging, schema, docs.
+8. systemd unit, packaging, schema, docs.
