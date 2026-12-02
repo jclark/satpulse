@@ -1,4 +1,4 @@
-package ptp
+package ptpmsg
 
 type Header struct {
 	MajorSdoIDMessageType uint8

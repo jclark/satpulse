@@ -1,4 +1,4 @@
-package ptp
+package ptpmsg
 
 // This file provides some data types defined in the standard.
 

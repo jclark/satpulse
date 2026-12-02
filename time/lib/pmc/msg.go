@@ -10,7 +10,7 @@ import (
 	"io"
 	"sync/atomic"
 
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 type MgmtMsg interface {
@@ -33,8 +33,8 @@ func (m *MgmtMsgWithValue[V]) Value() any {
 }
 
 type MgmtMsgPrefix struct {
-	ptp.Header
-	TargetPortIdentity   ptp.PortIdentity
+	ptpmsg.Header
+	TargetPortIdentity   ptpmsg.PortIdentity
 	StartingBoundaryHops uint8
 	BoundaryHops         uint8
 	ActionField          Action
@@ -193,13 +193,13 @@ func initPrefix(p *MgmtMsgPrefix, action Action) {
 	initHeader(&p.Header)
 	// MgmtBody
 	p.ActionField = action
-	p.TargetPortIdentity = ptp.AnyPortIdentity()
+	p.TargetPortIdentity = ptpmsg.AnyPortIdentity()
 	p.TLVType = TLVTypeMgmt
 	// length will be fixed by MarshalBinary
 }
 
-func initHeader(h *ptp.Header) {
-	h.SetMessageType(ptp.MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
+func initHeader(h *ptpmsg.Header) {
+	h.SetMessageType(ptpmsg.MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
 	// MessageLength is filled in by MarshalBinary
 	h.Version = 0x12 // PTPv2.1
 	// Using non-zero value for ControlField is a legacy thing
@@ -214,7 +214,7 @@ func NewMgmtErrorStatusMsg(mes MgmtErrorStatus) *MgmtErrorStatusMsg {
 	initHeader(&msg.Header)
 	// MgmtBody
 	msg.ActionField = ActionResponse // or AcknowledgeAction?
-	msg.TargetPortIdentity = ptp.AnyPortIdentity()
+	msg.TargetPortIdentity = ptpmsg.AnyPortIdentity()
 	msg.TLVType = TLVTypeMgmtErrorStatus
 	// LengthField is filled in by MarshalBinary
 	msg.V = mes

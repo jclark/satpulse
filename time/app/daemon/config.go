@@ -23,7 +23,7 @@ import (
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
 	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/sockrefclock"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -186,7 +186,7 @@ func defaultConfig() *Config {
 	cfg.Log.Interval = 30
 	cfg.Log.Dir = "/var/log/satpulse"
 	cfg.PTP.ClockAccuracy = 150
-	cfg.PTP.OffsetScaledLogVariance = ptp.OffsetScaledLogVarianceUnknown
+	cfg.PTP.OffsetScaledLogVariance = ptpmsg.OffsetScaledLogVarianceUnknown
 	cfg.Sync = phcsync.DefaultConfig()
 	return cfg
 }
@@ -396,20 +396,20 @@ func (cfg *PTPConfig) NewClient() (*pmc.Client, error) {
 }
 
 // ClockQuality returns the PTP ClockQuality for when the clock is in sync.
-func (cfg *PTPConfig) ClockQuality() (ptp.ClockQuality, error) {
-	acc := ptp.DurationToClockAccuracy(time.Duration(cfg.ClockAccuracy) * time.Nanosecond)
+func (cfg *PTPConfig) ClockQuality() (ptpmsg.ClockQuality, error) {
+	acc := ptpmsg.DurationToClockAccuracy(time.Duration(cfg.ClockAccuracy) * time.Nanosecond)
 	if acc == 0 {
-		return ptp.ClockQuality{}, configErrorf("ptp.clockAccuracy %d ns: out of range", cfg.ClockAccuracy)
+		return ptpmsg.ClockQuality{}, configErrorf("ptp.clockAccuracy %d ns: out of range", cfg.ClockAccuracy)
 	}
 	oslv := cfg.OffsetScaledLogVariance
 	if cfg.AllanDeviation != 0 {
-		if cfg.OffsetScaledLogVariance != ptp.OffsetScaledLogVarianceUnknown {
-			return ptp.ClockQuality{}, configErrorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
+		if cfg.OffsetScaledLogVariance != ptpmsg.OffsetScaledLogVarianceUnknown {
+			return ptpmsg.ClockQuality{}, configErrorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
 		}
-		oslv = ptp.AdevToOffsetScaledLogVariance(cfg.AllanDeviation, 1.0)
+		oslv = ptpmsg.AdevToOffsetScaledLogVariance(cfg.AllanDeviation, 1.0)
 	}
-	return ptp.ClockQuality{
-		ClockClass:              ptp.ClockClassSyncPrimaryRef,
+	return ptpmsg.ClockQuality{
+		ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 		ClockAccuracy:           acc,
 		OffsetScaledLogVariance: oslv,
 	}, nil
