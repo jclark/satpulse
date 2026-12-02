@@ -26,8 +26,6 @@ These packages provide entry points for the SatPulse executables. They are in th
 
 `cmd/satpulsed` provides main for satpulsed.
 
-`cmd/satpulseptpd` provides main for satpulseptpd, the minimal Linux PTP grandmaster server.
-
 `cmd/satpulsetool` provides main for satpulsetool.
 
 `cmd/satpulsewb` provides main for satpulsewb, which serves SatPulse Workbench, the browser GUI for interactive GPS receiver configuration and monitoring. It adapts `gps/app/session` to HTTP: session methods become POST endpoints, snapshots GET endpoints, and session events an SSE stream, with a latest-event-per-name cache priming late-joining clients and the high-rate packet stream gated on a subscriber being connected. A per-run token guards the API and event stream, while a newest-window-wins write seat limits mutating operations to one browser window at a time: the per-claim seat value is carried on writer POSTs and broadcast as a sticky `writer` SSE event, so every other window is a live read-only viewer and no stream is ever terminated. Message files are chosen from the library (`msgfile.go`): the catalog endpoint lists the names `msgfile.ListNames` finds in `SATPULSE_GPSMSG_PATH` directories followed by the built-in library, preselecting the session vendor; the select endpoint resolves a name with `msgfile.FindName`, whose validation is the traversal guard, and loads it through the directory's `Load` method. The frontend is the Vite build output of `webui/packages/workbench-http`, embedded as checked-in assets under `dist/` (rebuilt by go generate, like `time/internal/web`).
@@ -206,9 +204,7 @@ These packages provide the public API for time synchronization. They are in the 
 
 These packages provide daemon orchestration and CLI. They are in the command layer.
 
-`time/app/daemon` implements the satpulsed daemon. It orchestrates all the parts of the satpulsed program. It also handles the TOML config file and provides HTTP endpoints for the web interface and metrics.
-
-`time/app/ptpd` implements the satpulseptpd PTP grandmaster server, handling Sync/Follow_Up, Delay_Req/Delay_Resp, Announce, and PTP management (`GRANDMASTER_SETTINGS_NP`) messages. It also defines the `[ptp]` table of `satpulse.toml`, which `time/app/daemon` imports, so that satpulsed and satpulseptpd share one definition of it.
+`time/app/daemon` implements the satpulsed daemon. It orchestrates all the parts of the satpulsed program. It also handles the TOML config file and provides HTTP endpoints for the web interface and metrics. In PTP server mode (`--ptp-server`), it watches the interface's carrier, opens the hardware-timestamped sockets and runs `ptpgm.InstanceWorker`.
 
 `time/app/syncsimcmd` implements the `syncsim` subcommand of satpulsetool. It parses configuration and command-line arguments, then orchestrates a discrete-event simulation of the synchronization system using `time/internal/syncsim`.
 
@@ -226,7 +222,7 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/timemsg` buffers recent GPS time messages from a receiver and provides methods to retrieve consecutive, second-aligned messages and pulse offset corrections for time synchronization. It receives messages from `time/internal/gpsevent` and provides them to `time/internal/phcsync`. It isolates `time/internal/phcsync` from the complexities of `gps/gpsprot`.
 
-`time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol.
+`time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP grandmaster server: its loop is the only goroutine that uses the instance, and other goroutines do the socket I/O.
 
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 
@@ -255,6 +251,8 @@ These packages are reusable libraries for time synchronization. They are in the 
 `time/lib/ptpmsg` defines IEEE 1588 data types, header, and message structs (`Sync`, `Delay_Req`, `Follow_Up`, `Delay_Resp`, `Announce`).
 
 `time/lib/pmc` implements PTP management message marshaling/unmarshaling and a management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
+
+`time/lib/ptp` implements the PTP protocol for a grandmaster with one port, two-step and end-to-end, as `Instance`. An instance does no I/O and never reads the clock: the caller drives it with events (network up and down, ticks, TX timestamps, received messages, management requests) and sends the messages it returns.
 
 `time/lib/sockts` wraps Linux hardware packet timestamping (`SIOCSHWTSTAMP`, `SO_TIMESTAMPING_NEW`, `MSG_ERRQUEUE`) for UDP multicast sockets, returning raw hardware timestamps as `ptime.Time`.
 

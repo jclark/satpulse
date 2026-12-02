@@ -5,13 +5,14 @@ satpulsed - integrated GPS daemon
 # SYNOPSIS
 
 **satpulsed** [**\-h**\|**\-\-help**] [**\-V**\|**\-\-version**] [**\-v**\|**\-\-verbose**] [**\-w**\|**\-\-wait**]\
-&nbsp;&nbsp;&nbsp;&nbsp;[**\-s**\|**\-\-systemd\-log**] [**\-f**\|**\-\-config\-file** *path*] [**\-d**\|**\-\-serial\-device** *device-path*]
+&nbsp;&nbsp;&nbsp;&nbsp;[**\-s**\|**\-\-systemd\-log**] [**\-f**\|**\-\-config\-file** *path*]\
+&nbsp;&nbsp;&nbsp;&nbsp;[**\-d**\|**\-\-serial\-device** *device-path* \| **\-p**\|**\-\-ptp\-server**]
 
 # DESCRIPTION
 
 **satpulsed** is a daemon that connects to a GPS receiver over a serial port and can
 
-- synchronize a PTP hardware clock and provide timing metadata to **ptp4l(8)**, allowing **ptp4l** to act as a PTP grandmaster;
+- synchronize a PTP hardware clock and provide timing metadata to a PTP server, either **ptp4l(8)** or **satpulsed** run with **\-\-ptp\-server**, allowing it to act as a PTP grandmaster;
 - provide timing information to an NTP daemon, either from a synchronized PHC or from serial messages, allowing the NTP daemon to act as a stratum 1 NTP server;
 - act as a Ntrip caster, serving RTCM corrections from the GPS receiver to Ntrip clients;
 - act as an Ntrip server, pushing RTCM corrections from the GPS receiver to an Ntrip caster;
@@ -24,7 +25,13 @@ For supported GPS receivers, **satpulsed** can also configure the receiver as ne
 
 The companion program **satpulsetool(1)** supports the use of **satpulsed**; in particular, it can be used to perform certain kinds of GPS configuration that are not done by **satpulsed**, such as configuration of baud rate and constellations/signals to be enabled.
 
-**satpulsed** does not fork itself into the background. It should normally be run using **systemd(1)** as a `Type=simple` service.
+With **\-\-ptp\-server**, **satpulsed** instead runs as a minimal Linux PTP grandmaster server that distributes time from the PHC synchronized by another **satpulsed** over the network interface given by `interface` in the `[phc]` table, using hardware packet timestamps.
+It operates as a two-step, end-to-end (E2E), multicast UDP/IPv4 (224.0.1.129, ports 319 and 320) PTP grandmaster without the best master clock algorithm (BMCA).
+It serves the network only while the interface has carrier.
+It receives grandmaster quality and traceability updates from the other **satpulsed** on the socket given by `server.udsAddress` in the `[ptp]` table, and supports both PTPv2.0 and PTPv2.1.
+The two can share one configuration file.
+
+**satpulsed** does not fork itself into the background. It should normally be run using **systemd(1)** as a `Type=simple` service; the PTP server is normally run by `satpulse-ptp.service`.
 
 # OPTIONS
 
@@ -49,6 +56,12 @@ The companion program **satpulsetool(1)** supports the use of **satpulsed**; in 
 **\-d**, **\-\-serial\-device** *device-path*
 : Serial device to use.
 
+**\-p**, **\-\-ptp\-server**
+: Run as a PTP server, as described in DESCRIPTION.
+Requires `interface` in the `[phc]` table and `server.udsAddress` in the `[ptp]` table.
+Supported only on Linux.
+Cannot be combined with **\-\-serial\-device**.
+
 # ENVIRONMENT
 
 **SATPULSE_CONFIG_FILE**
@@ -71,6 +84,10 @@ Start the daemon with the normal configuration file:
 Run in verbose mode with systemd logging:
 
     satpulsed --systemd-log --wait -f /etc/satpulse.toml
+
+Run the PTP server:
+
+    satpulsed --ptp-server --systemd-log --wait -f /etc/satpulse.toml
 
 # EXIT STATUS
 

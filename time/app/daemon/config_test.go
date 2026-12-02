@@ -1,17 +1,21 @@
 package daemon
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jclark/satpulse/gps/app/gpsio"
-	"github.com/jclark/satpulse/time/app/ptpd"
+	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/jclark/satpulse/time/lib/ptpmsg"
+	"github.com/jclark/satpulse/time/phc"
 )
 
 const configsDir = "../../../configs"
@@ -461,13 +465,13 @@ shm.precision = -23`))
 func TestPTPConfigClockQuality(t *testing.T) {
 	tests := []struct {
 		name      string
-		modify    func(*ptpd.PTPConfig)
+		modify    func(*PTPConfig)
 		expect    ptpmsg.ClockQuality
 		expectErr bool
 	}{
 		{
 			name:   "defaults",
-			modify: func(cfg *ptpd.PTPConfig) {},
+			modify: func(cfg *PTPConfig) {},
 			expect: ptpmsg.ClockQuality{
 				ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 				ClockAccuracy:           ptpmsg.ClockAccuracyWithin250ns,
@@ -476,7 +480,7 @@ func TestPTPConfigClockQuality(t *testing.T) {
 		},
 		{
 			name:   "100ns accuracy",
-			modify: func(cfg *ptpd.PTPConfig) { cfg.ClockAccuracy = 100 },
+			modify: func(cfg *PTPConfig) { cfg.ClockAccuracy = 100 },
 			expect: ptpmsg.ClockQuality{
 				ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 				ClockAccuracy:           ptpmsg.ClockAccuracyWithin100ns,
@@ -485,22 +489,22 @@ func TestPTPConfigClockQuality(t *testing.T) {
 		},
 		{
 			name:      "zero accuracy",
-			modify:    func(cfg *ptpd.PTPConfig) { cfg.ClockAccuracy = 0 },
+			modify:    func(cfg *PTPConfig) { cfg.ClockAccuracy = 0 },
 			expectErr: true,
 		},
 		{
 			name:      "negative accuracy",
-			modify:    func(cfg *ptpd.PTPConfig) { cfg.ClockAccuracy = -1 },
+			modify:    func(cfg *PTPConfig) { cfg.ClockAccuracy = -1 },
 			expectErr: true,
 		},
 		{
 			name:      "too large accuracy",
-			modify:    func(cfg *ptpd.PTPConfig) { cfg.ClockAccuracy = 20_000_000_000 },
+			modify:    func(cfg *PTPConfig) { cfg.ClockAccuracy = 20_000_000_000 },
 			expectErr: true,
 		},
 		{
 			name:   "explicit offsetScaledLogVariance",
-			modify: func(cfg *ptpd.PTPConfig) { cfg.OffsetScaledLogVariance = 0x8000 },
+			modify: func(cfg *PTPConfig) { cfg.OffsetScaledLogVariance = 0x8000 },
 			expect: ptpmsg.ClockQuality{
 				ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 				ClockAccuracy:           ptpmsg.ClockAccuracyWithin250ns,
@@ -509,7 +513,7 @@ func TestPTPConfigClockQuality(t *testing.T) {
 		},
 		{
 			name:   "allanDeviation",
-			modify: func(cfg *ptpd.PTPConfig) { cfg.AllanDeviation = 1e-9 },
+			modify: func(cfg *PTPConfig) { cfg.AllanDeviation = 1e-9 },
 			expect: ptpmsg.ClockQuality{
 				ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 				ClockAccuracy:           ptpmsg.ClockAccuracyWithin250ns,
@@ -518,7 +522,7 @@ func TestPTPConfigClockQuality(t *testing.T) {
 		},
 		{
 			name: "both offsetScaledLogVariance and allanDeviation",
-			modify: func(cfg *ptpd.PTPConfig) {
+			modify: func(cfg *PTPConfig) {
 				cfg.OffsetScaledLogVariance = 0x8000
 				cfg.AllanDeviation = 1e-9
 			},
@@ -554,9 +558,9 @@ func TestPTPUDSAddress(t *testing.T) {
 			expect: "/var/run/ptp4l",
 		},
 		{
-			name:   "satpulseptpd",
-			toml:   "[ptp]\npriority1 = 64\n[ptp.server]\nudsAddress = \"/run/satpulseptpd\"\nptpMinorVersion = 0\ntxTimestampTimeout = 0.05\n",
-			expect: "/run/satpulseptpd",
+			name:   "server mode",
+			toml:   "[ptp]\npriority1 = 64\n[ptp.server]\nudsAddress = \"/run/satpulse-ptp\"\nptpMinorVersion = 0\ntxTimestampTimeout = 0.05\n",
+			expect: "/run/satpulse-ptp",
 		},
 		{
 			name:   "neither",
@@ -564,7 +568,7 @@ func TestPTPUDSAddress(t *testing.T) {
 			expect: "",
 		},
 		{
-			name:      "ptp4l and satpulseptpd",
+			name:      "ptp4l and server mode",
 			toml:      "[ptp]\nptp4l.udsAddress = \"/var/run/ptp4l\"\nserver.udsAddress = \"/var/run/ptp4l\"\n",
 			expectErr: true,
 		},
@@ -576,6 +580,11 @@ func TestPTPUDSAddress(t *testing.T) {
 		{
 			name:      "txTimestampTimeout not shorter than sync interval",
 			toml:      "[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\nlogSyncInterval = -2\ntxTimestampTimeout = 0.25\n",
+			expectErr: true,
+		},
+		{
+			name:      "server values checked without udsAddress",
+			toml:      "[ptp.server]\nptpMinorVersion = 2\n",
 			expectErr: true,
 		},
 	}
@@ -597,6 +606,136 @@ func TestPTPUDSAddress(t *testing.T) {
 			}
 			if got := cfg.PTP.UDSAddress(); got != tc.expect {
 				t.Errorf("got %q, want %q", got, tc.expect)
+			}
+		})
+	}
+}
+
+func TestPTPServerSettings(t *testing.T) {
+	const full = `
+[serial]
+speed = 9600
+[phc]
+interface = "eth0"
+pin = 0
+[log]
+verbose = true
+[ptp]
+domainNumber = 24
+majorSdoId = 1
+minorSdoId = 2
+priority1 = 64
+priority2 = 100
+clockIdentity = "001122.fffe.334455"
+[ptp.server]
+udsAddress = "/var/run/ptp4l"
+logSyncInterval = -1
+logAnnounceInterval = 0
+logMinDelayReqInterval = -1
+ingressLatency = 420
+egressLatency = 180
+`
+	fullSettings := func(minor uint8, minorReason string, txTimeout time.Duration, txReason string) *ptpServerSettings {
+		return &ptpServerSettings{
+			Instance: ptp.Config{
+				ClockIdentity:          ptpmsg.ClockIdentity{0x00, 0x11, 0x22, 0xff, 0xfe, 0x33, 0x44, 0x55},
+				DomainNumber:           24,
+				MajorSdoID:             1,
+				MinorSdoID:             2,
+				Priority1:              64,
+				Priority2:              100,
+				PTPMinorVersion:        minor,
+				LogSyncInterval:        -1,
+				LogAnnounceInterval:    0,
+				LogMinDelayReqInterval: -1,
+				IngressLatency:         420,
+				EgressLatency:          180,
+			},
+			TxTimestampTimeout:       txTimeout,
+			PTPMinorVersionReason:    minorReason,
+			TxTimestampTimeoutReason: txReason,
+		}
+	}
+	const minimal = "[phc]\ninterface = \"eth0\"\n[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n"
+	minimalSettings := &ptpServerSettings{
+		Instance: ptp.Config{
+			ClockIdentity:       ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
+			Priority1:           128,
+			Priority2:           128,
+			PTPMinorVersion:     1,
+			LogAnnounceInterval: 1,
+		},
+		TxTimestampTimeout:       10 * time.Millisecond,
+		PTPMinorVersionReason:    "default",
+		TxTimestampTimeoutReason: "default",
+	}
+	const cm4Flags = phc.DriverNoPTPv21 | phc.DriverSlowTxTS
+	mac := []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tests := []struct {
+		name      string
+		toml      string
+		flags     phc.DriverFlags
+		expect    *ptpServerSettings
+		expectErr bool
+	}{
+		{
+			name:   "CM4/CM5 defaults",
+			toml:   full,
+			flags:  cm4Flags,
+			expect: fullSettings(0, "hardware does not timestamp PTPv2.1", 100*time.Millisecond, "hardware has slow TX timestamps"),
+		},
+		{
+			name:   "generic defaults",
+			toml:   full,
+			expect: fullSettings(1, "default", 10*time.Millisecond, "default"),
+		},
+		{
+			name:   "configured over hardware defaults",
+			toml:   full + "ptpMinorVersion = 1\ntxTimestampTimeout = 0.2\n",
+			flags:  cm4Flags,
+			expect: fullSettings(1, "configured", 200*time.Millisecond, "configured"),
+		},
+		{name: "minimal", toml: minimal, expect: minimalSettings},
+		{
+			name:   "zero clockIdentity derives from MAC",
+			toml:   "[phc]\ninterface = \"eth0\"\n[ptp]\nclockIdentity = \"000000.0000.000000\"\nserver.udsAddress = \"/var/run/ptp4l\"\n",
+			expect: minimalSettings,
+		},
+		{name: "missing interface", toml: "[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n", expectErr: true},
+		{name: "missing udsAddress", toml: "[phc]\ninterface = \"eth0\"\n", expectErr: true},
+		{name: "ptp4l and server", toml: minimal + "[ptp]\nptp4l.udsAddress = \"/var/run/ptp4l\"\n", expectErr: true},
+		{name: "ptpMinorVersion 2", toml: minimal + "ptpMinorVersion = 2\n", expectErr: true},
+		{name: "majorSdoId 16", toml: minimal + "[ptp]\nmajorSdoId = 16\n", expectErr: true},
+		{name: "txTimestampTimeout not below sync interval", toml: minimal + "logSyncInterval = -2\ntxTimestampTimeout = 0.25\n", expectErr: true},
+		{name: "CM4/CM5 default timeout not below sync interval", toml: minimal + "logSyncInterval = -4\n", flags: cm4Flags, expectErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := readConfig(strings.NewReader(tc.toml))
+			if err != nil {
+				t.Fatalf("readConfig failed: %v", err)
+			}
+			var res *ptpServerSettings
+			err = cfg.Validate(lg)
+			if err == nil {
+				err = cfg.validatePTPServer()
+			}
+			if err == nil {
+				res, err = cfg.ptpServerSettings(tc.flags, mac)
+			}
+			if tc.expectErr {
+				var ce *configError
+				if !errors.As(err, &ce) {
+					t.Fatalf("got error %v, want a configError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(res, tc.expect) {
+				t.Errorf("got  %+v\nwant %+v", res, tc.expect)
 			}
 		})
 	}

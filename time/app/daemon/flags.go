@@ -14,10 +14,11 @@ type flagVars struct {
 	wait         bool
 	configFiles  []string
 	serialDevice string
+	ptpServer    bool
 }
 
 const summary = `[-h|--help] [-V|--version] [-v|--verbose] [-w|--wait] [-s|--systemd-log]
-       [-f|--config-file path] [-d|--serial-device device-path]`
+       [-f|--config-file path] [-d|--serial-device device-path | -p|--ptp-server]`
 
 // parseFlags parses the command line flags and returns the flagVars, a string to display, and an error.
 // The caller will display the string and exit if the flagVars are nil.
@@ -35,6 +36,7 @@ func parseFlags(cmdName string, args []string) (*flagVars, string, error) {
 	flags.BoolVarP(&showVersion, "version", "V", false, "show version information")
 	flags.StringSliceVarP(&vars.configFiles, "config-file", "f", nil, "configuration file")
 	flags.StringVarP(&vars.serialDevice, "serial-device", "d", "", "serial device to configure")
+	flags.BoolVarP(&vars.ptpServer, "ptp-server", "p", false, "run as a PTP server")
 	usage := func() string {
 		return fmt.Sprintf("Usage: %s %s\nOptions:\n%s", cmdName, summary, flags.FlagUsages())
 	}
@@ -50,6 +52,9 @@ func parseFlags(cmdName string, args []string) (*flagVars, string, error) {
 	}
 	if flags.NArg() != 0 {
 		return nil, usage(), fmt.Errorf("%s command must not have non-option arguments", cmdName)
+	}
+	if vars.ptpServer && vars.serialDevice != "" {
+		return nil, usage(), fmt.Errorf("--serial-device cannot be used with --ptp-server")
 	}
 	if len(vars.configFiles) == 0 {
 		f := os.Getenv(configFileEnvVar)

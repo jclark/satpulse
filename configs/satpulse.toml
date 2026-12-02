@@ -66,8 +66,9 @@ speed = 9600
 
 # This section controls PTP grandmaster metadata and SatPulse's PTP server
 [ptp]
-# Uncomment if using satpulseptpd (SatPulse's PTP server): satpulsed sends
-# updates to it on this socket, and satpulseptpd does not start without it
+# Uncomment if using SatPulse's PTP server (satpulsed --ptp-server, run by
+# satpulse-ptp.service): satpulsed sends updates to it on this socket, and
+# the server does not start without it
 #server.udsAddress = "/var/run/ptp4l"
 # Or uncomment if using linuxptp's ptp4l instead (mutually exclusive with server.udsAddress)
 #ptp4l.udsAddress = "/var/run/ptp4l"
@@ -82,7 +83,7 @@ speed = 9600
 # It will be rounded up to the next value supported by PTP (e.g. 10, 25, 100, 250, 1000).
 # The value before being rounded up is used to choose buckets for Prometheus observability
 #clockAccuracy = 150
-# Uncomment to override PTP server priority1/priority2 (satpulseptpd only; defaults 128)
+# Uncomment to override PTP server priority1/priority2 (SatPulse's PTP server only; defaults 128)
 #priority1 = 128
 #priority2 = 128
 # Uncomment to set PTPv2 minor version (0 for PTPv2.0 / Windows client, 1 for PTPv2.1).

@@ -18,12 +18,11 @@ or the Raspberry Pi CM4.
 %install
 rm -rf %{buildroot}
 install -D out/%{goarch}/satpulsed %{buildroot}/usr/sbin/satpulsed
-install -D out/%{goarch}/satpulseptpd %{buildroot}/usr/sbin/satpulseptpd
 install -D out/%{goarch}/satpulsetool %{buildroot}/usr/bin/satpulsetool
 install -D out/%{goarch}/satpulsewb %{buildroot}/usr/bin/satpulsewb
 install -D -m 644 out/%{goarch}/satpulse.toml %{buildroot}/etc/satpulse.toml
 install -D -m 644 configs/satpulse@.service %{buildroot}/usr/lib/systemd/system/satpulse@.service
-install -D -m 644 configs/satpulseptpd.service %{buildroot}/usr/lib/systemd/system/satpulseptpd.service
+install -D -m 644 configs/satpulse-ptp.service %{buildroot}/usr/lib/systemd/system/satpulse-ptp.service
 install -D -m 644 configs/chrony.conf %{buildroot}/usr/share/doc/satpulse/chrony.conf
 install -D -m 644 configs/config-schema.json %{buildroot}/usr/share/doc/satpulse/config-schema.json
 for f in `cat out/gpsmsg.files`; do
@@ -42,7 +41,6 @@ install -D -m 644 out/satpulsetool-convobs.1.gz %{buildroot}/usr/share/man/man1/
 install -D -m 644 out/satpulsewb.1.gz %{buildroot}/usr/share/man/man1/satpulsewb.1.gz
 install -D -m 644 out/satpulse.toml.5.gz %{buildroot}/usr/share/man/man5/satpulse.toml.5.gz
 install -D -m 644 out/satpulsed.8.gz %{buildroot}/usr/share/man/man8/satpulsed.8.gz
-install -D -m 644 out/satpulseptpd.8.gz %{buildroot}/usr/share/man/man8/satpulseptpd.8.gz
 
 %post
 systemctl daemon-reload
@@ -55,12 +53,11 @@ fi
 
 %files
 /usr/sbin/satpulsed
-/usr/sbin/satpulseptpd
 /usr/bin/satpulsetool
 /usr/bin/satpulsewb
 %config(noreplace) /etc/satpulse.toml
 /usr/lib/systemd/system/satpulse@.service
-/usr/lib/systemd/system/satpulseptpd.service
+/usr/lib/systemd/system/satpulse-ptp.service
 /usr/share/doc/satpulse/chrony.conf
 /usr/share/doc/satpulse/config-schema.json
 %dir /usr/share/satpulse
@@ -78,4 +75,3 @@ fi
 /usr/share/man/man1/satpulsewb.1.gz
 /usr/share/man/man5/satpulse.toml.5.gz
 /usr/share/man/man8/satpulsed.8.gz
-/usr/share/man/man8/satpulseptpd.8.gz

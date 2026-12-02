@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,12 +18,15 @@ import (
 	"github.com/jclark/satpulse/gps/app/serialpps"
 	"github.com/jclark/satpulse/gps/app/stream"
 	"github.com/jclark/satpulse/gps/ptime"
-	"github.com/jclark/satpulse/time/app/ptpd"
 	"github.com/jclark/satpulse/time/internal/phcsync"
 	"github.com/jclark/satpulse/time/internal/proxy"
 	"github.com/jclark/satpulse/time/internal/refclock"
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
+	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
+	"github.com/jclark/satpulse/time/phc"
 	"github.com/jclark/satpulse/time/sockrefclock"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -41,7 +45,7 @@ type Config struct {
 	Stream     stream.Config
 	HTTP       []HTTPConfig
 	LeapSecond LeapSecondConfig
-	PTP        ptpd.PTPConfig
+	PTP        PTPConfig
 	NTP        NTPConfig
 	Log        LogConfig
 }
@@ -86,6 +90,39 @@ type LeapSecondConfig struct {
 	Date   toml.LocalDate `toml:"date"`
 	Before uint8          `toml:"before"`
 	After  uint8          `toml:"after"`
+}
+
+// PTPConfig holds the [ptp] table. Its keys other than those in
+// [ptp.server] are used by satpulsed in both modes.
+type PTPConfig struct {
+	ClockAccuracy           int64                 `toml:"clockAccuracy"`
+	OffsetScaledLogVariance uint16                `toml:"offsetScaledLogVariance"`
+	AllanDeviation          float64               `toml:"allanDeviation"`
+	DomainNumber            uint8                 `toml:"domainNumber"`
+	MajorSdoID              uint8                 `toml:"majorSdoId"`
+	MinorSdoID              uint8                 `toml:"minorSdoId"`
+	Priority1               *uint8                `toml:"priority1"`
+	Priority2               *uint8                `toml:"priority2"`
+	ClockIdentity           *ptpmsg.ClockIdentity `toml:"clockIdentity"`
+	PTP4L                   *PTP4LConfig          `toml:"ptp4l"`
+	Server                  ServerConfig          `toml:"server"`
+}
+
+type PTP4LConfig struct {
+	UDSAddress string `toml:"udsAddress"`
+}
+
+// ServerConfig holds the [ptp.server] table, which configures the PTP
+// server that satpulsed runs in server mode.
+type ServerConfig struct {
+	UDSAddress             string   `toml:"udsAddress"`
+	PTPMinorVersion        *uint8   `toml:"ptpMinorVersion"`
+	LogSyncInterval        int8     `toml:"logSyncInterval"`
+	LogAnnounceInterval    int8     `toml:"logAnnounceInterval"`
+	LogMinDelayReqInterval int8     `toml:"logMinDelayReqInterval"`
+	TxTimestampTimeout     *float64 `toml:"txTimestampTimeout"` // in seconds
+	IngressLatency         int64    `toml:"ingressLatency"`     // in nanoseconds
+	EgressLatency          int64    `toml:"egressLatency"`      // in nanoseconds
 }
 
 type NTPConfig struct {
@@ -170,7 +207,9 @@ func defaultConfig() *Config {
 	cfg.LeapSecond = leapSecondDefault
 	cfg.Log.Interval = 30
 	cfg.Log.Dir = "/var/log/satpulse"
-	cfg.PTP = ptpd.DefaultPTPConfig()
+	cfg.PTP.ClockAccuracy = 150
+	cfg.PTP.OffsetScaledLogVariance = ptpmsg.OffsetScaledLogVarianceUnknown
+	cfg.PTP.Server.LogAnnounceInterval = 1
 	cfg.Sync = phcsync.DefaultConfig()
 	return cfg
 }
@@ -252,7 +291,7 @@ func (cfg *Config) Validate(lg *slog.Logger) error {
 	if err := cfg.Stream.Validate(); err != nil {
 		return &configError{err: err}
 	}
-	if err := cfg.PTP.Validate(); err != nil {
+	if err := cfg.PTP.validate(); err != nil {
 		return &configError{err: err}
 	}
 	return nil
@@ -363,6 +402,203 @@ func (cfg *Config) shmFixedPrecision() *int8 {
 		return &p
 	}
 	return nil
+}
+
+const (
+	defaultPriority = 128
+
+	defaultTxTimestampTimeout     = 0.01 // 10 ms (ptp4l 4.x default)
+	defaultSlowTxTimestampTimeout = 0.1  // 100 ms (CM4/CM5 MDIO PHY)
+
+	minLogInterval = -7
+	maxLogInterval = 7
+	maxLatencyNS   = 10_000_000 // 10 ms
+)
+
+// validate checks the [ptp] table's values, in both modes.
+func (cfg *PTPConfig) validate() error {
+	ptp4l := cfg.PTP4L != nil && cfg.PTP4L.UDSAddress != ""
+	if ptp4l && cfg.Server.UDSAddress != "" {
+		return fmt.Errorf("ptp.ptp4l.udsAddress and ptp.server.udsAddress cannot both be specified")
+	}
+	if ptp4l && (cfg.Priority1 != nil || cfg.Priority2 != nil || cfg.ClockIdentity != nil) {
+		return fmt.Errorf("ptp.priority1, ptp.priority2 and ptp.clockIdentity cannot be used with ptp.ptp4l")
+	}
+	if cfg.MajorSdoID > 0x0f {
+		return fmt.Errorf("ptp.majorSdoId must be between 0 and 15, got %d", cfg.MajorSdoID)
+	}
+	return cfg.Server.validate()
+}
+
+func (cfg *ServerConfig) validate() error {
+	if cfg.PTPMinorVersion != nil && *cfg.PTPMinorVersion > 1 {
+		return fmt.Errorf("ptp.server.ptpMinorVersion must be 0 or 1, got %d", *cfg.PTPMinorVersion)
+	}
+	for _, v := range []struct {
+		name string
+		val  int8
+	}{
+		{"logSyncInterval", cfg.LogSyncInterval},
+		{"logAnnounceInterval", cfg.LogAnnounceInterval},
+		{"logMinDelayReqInterval", cfg.LogMinDelayReqInterval},
+	} {
+		if v.val < minLogInterval || v.val > maxLogInterval {
+			return fmt.Errorf("ptp.server.%s must be between %d and %d, got %d", v.name, minLogInterval, maxLogInterval, v.val)
+		}
+	}
+	if t := cfg.TxTimestampTimeout; t != nil {
+		if math.IsNaN(*t) || math.IsInf(*t, 0) || *t <= 0 {
+			return fmt.Errorf("ptp.server.txTimestampTimeout must be positive, got %v", *t)
+		}
+		if err := cfg.checkTxTimestampTimeout(secondsToDuration(*t)); err != nil {
+			return err
+		}
+	}
+	if cfg.IngressLatency < -maxLatencyNS || cfg.IngressLatency > maxLatencyNS {
+		return fmt.Errorf("ptp.server.ingressLatency must be between -%d and %d ns", maxLatencyNS, maxLatencyNS)
+	}
+	if cfg.EgressLatency < -maxLatencyNS || cfg.EgressLatency > maxLatencyNS {
+		return fmt.Errorf("ptp.server.egressLatency must be between -%d and %d ns", maxLatencyNS, maxLatencyNS)
+	}
+	return nil
+}
+
+// checkTxTimestampTimeout checks that d, explicit or defaulted, is positive
+// and shorter than the Sync interval.
+func (cfg *ServerConfig) checkTxTimestampTimeout(d time.Duration) error {
+	syncInterval := ptp.LogIntervalDuration(cfg.LogSyncInterval)
+	if d <= 0 || d >= syncInterval {
+		return fmt.Errorf("ptp.server.txTimestampTimeout (%v) must be positive and shorter than the sync interval (%v)", d, syncInterval)
+	}
+	return nil
+}
+
+func secondsToDuration(s float64) time.Duration {
+	return time.Duration(math.Round(s * float64(time.Second)))
+}
+
+// UDSAddress returns the management socket of the PTP server that satpulsed
+// updates in normal mode (ptp4l or satpulsed in server mode), or "" if there
+// is none.
+func (cfg *PTPConfig) UDSAddress() string {
+	if cfg.PTP4L != nil && cfg.PTP4L.UDSAddress != "" {
+		return cfg.PTP4L.UDSAddress
+	}
+	return cfg.Server.UDSAddress
+}
+
+// NewClient returns a management client for the PTP server's socket, or nil
+// if there is none.
+func (cfg *PTPConfig) NewClient() (*pmc.Client, error) {
+	uds := cfg.UDSAddress()
+	if uds == "" {
+		return nil, nil
+	}
+	cc := pmc.NewClientConfig()
+	cc.RemoteSocketPath = uds
+	cl, err := pmc.NewClient(cc)
+	if err != nil {
+		return nil, err
+	}
+	cl.DomainNumber = cfg.DomainNumber
+	cl.MajorSdoID = cfg.MajorSdoID
+	cl.MinorSdoID = cfg.MinorSdoID
+	return cl, nil
+}
+
+// ClockQuality returns the PTP ClockQuality for when the clock is in sync.
+func (cfg *PTPConfig) ClockQuality() (ptpmsg.ClockQuality, error) {
+	acc := ptpmsg.DurationToClockAccuracy(time.Duration(cfg.ClockAccuracy) * time.Nanosecond)
+	if acc == 0 {
+		return ptpmsg.ClockQuality{}, configErrorf("ptp.clockAccuracy %d ns: out of range", cfg.ClockAccuracy)
+	}
+	oslv := cfg.OffsetScaledLogVariance
+	if cfg.AllanDeviation != 0 {
+		if cfg.OffsetScaledLogVariance != ptpmsg.OffsetScaledLogVarianceUnknown {
+			return ptpmsg.ClockQuality{}, configErrorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
+		}
+		oslv = ptpmsg.AdevToOffsetScaledLogVariance(cfg.AllanDeviation, 1.0)
+	}
+	return ptpmsg.ClockQuality{
+		ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
+		ClockAccuracy:           acc,
+		OffsetScaledLogVariance: oslv,
+	}, nil
+}
+
+// validatePTPServer checks the settings that server mode requires.
+func (cfg *Config) validatePTPServer() error {
+	if cfg.PHC.Interface == "" {
+		return configErrorf("phc.interface must be specified in PTP server mode")
+	}
+	if cfg.PTP.Server.UDSAddress == "" {
+		return configErrorf("ptp.server.udsAddress must be specified in PTP server mode")
+	}
+	return nil
+}
+
+// ptpServerSettings holds the settings server mode runs with, after
+// applying hardware-dependent defaults.
+type ptpServerSettings struct {
+	Instance                 ptp.Config
+	TxTimestampTimeout       time.Duration
+	PTPMinorVersionReason    string
+	TxTimestampTimeoutReason string
+}
+
+// ptpServerSettings applies the hardware-dependent defaults to the
+// configuration, from the interface's driver flags and MAC address.
+func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*ptpServerSettings, error) {
+	pc := &cfg.PTP
+	srv := &pc.Server
+	res := &ptpServerSettings{
+		Instance: ptp.Config{
+			DomainNumber:           pc.DomainNumber,
+			MajorSdoID:             pc.MajorSdoID,
+			MinorSdoID:             pc.MinorSdoID,
+			Priority1:              defaultPriority,
+			Priority2:              defaultPriority,
+			LogSyncInterval:        srv.LogSyncInterval,
+			LogAnnounceInterval:    srv.LogAnnounceInterval,
+			LogMinDelayReqInterval: srv.LogMinDelayReqInterval,
+			IngressLatency:         time.Duration(srv.IngressLatency),
+			EgressLatency:          time.Duration(srv.EgressLatency),
+		},
+	}
+	inst := &res.Instance
+	if pc.ClockIdentity != nil && !pc.ClockIdentity.IsZero() {
+		inst.ClockIdentity = *pc.ClockIdentity
+	} else {
+		id, err := ptpmsg.ClockIdentityFromMAC(mac)
+		if err != nil {
+			return nil, fmt.Errorf("deriving clockIdentity from interface %s MAC: %w", cfg.PHC.Interface, err)
+		}
+		inst.ClockIdentity = id
+	}
+	if pc.Priority1 != nil {
+		inst.Priority1 = *pc.Priority1
+	}
+	if pc.Priority2 != nil {
+		inst.Priority2 = *pc.Priority2
+	}
+	if srv.PTPMinorVersion != nil {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = *srv.PTPMinorVersion, "configured"
+	} else if driverFlags&phc.DriverNoPTPv21 != 0 {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = 0, "hardware does not timestamp PTPv2.1"
+	} else {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = 1, "default"
+	}
+	txTimeout, reason := defaultTxTimestampTimeout, "default"
+	if srv.TxTimestampTimeout != nil {
+		txTimeout, reason = *srv.TxTimestampTimeout, "configured"
+	} else if driverFlags&phc.DriverSlowTxTS != 0 {
+		txTimeout, reason = defaultSlowTxTimestampTimeout, "hardware has slow TX timestamps"
+	}
+	res.TxTimestampTimeout, res.TxTimestampTimeoutReason = secondsToDuration(txTimeout), reason
+	if err := srv.checkTxTimestampTimeout(res.TxTimestampTimeout); err != nil {
+		return nil, &configError{err: err}
+	}
+	return res, nil
 }
 
 // ClockPath returns the path for the clock log file.

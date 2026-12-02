@@ -1,12 +1,12 @@
 [Unit]
 Description=SatPulse Precision Time Protocol (PTP) server
-Documentation=man:satpulseptpd(8)
+Documentation=man:satpulsed(8)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/sbin/satpulseptpd --wait -f /etc/satpulse.toml
+ExecStart=/usr/sbin/satpulsed --ptp-server --wait --systemd-log -f /etc/satpulse.toml
 Restart=on-failure
 RestartPreventExitStatus=64 77 78
 TimeoutStopSec=5
