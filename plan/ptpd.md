@@ -224,8 +224,10 @@ it; it does no locking.
 
 It holds the configuration, the grandmaster settings
 (`pmc.GrandmasterSettings`), the Sync and Announce sequenceIds, the Sync
-awaiting its TX timestamp with its deadline, and the times the next Sync
-and Announce are due. Roughly:
+awaiting its TX timestamp, and the times the next Sync and Announce are
+due. Its configuration holds protocol settings only: how long the
+hardware may take to deliver a TX timestamp is not the Instance's
+concern. Roughly:
 
 ```go
 // Config holds the settings an Instance runs with, after
@@ -241,19 +243,17 @@ type Config struct {
 	LogSyncInterval        int8
 	LogAnnounceInterval    int8
 	LogMinDelayReqInterval int8
-	TxTimestampTimeout     time.Duration
 	IngressLatency         time.Duration
 	EgressLatency          time.Duration
 }
 
 func NewInstance(cfg Config) *Instance
 
-// Output is what the caller must do after an event.
+// Output is what the caller must send after an event.
 type Output struct {
-	Sync       []byte   // if non-nil, send on the event port and report its TX timestamp
-	SyncSeq    uint16   // sequenceId of Sync
-	General    [][]byte // send on the general port
-	MissedSync bool     // a Sync's TX timestamp did not arrive in time
+	Sync    []byte   // if non-nil, send on the event port and report its TX timestamp
+	SyncSeq uint16   // sequenceId of Sync
+	General [][]byte // send on the general port
 }
 
 func (inst *Instance) NetworkUp(now time.Time) Output
@@ -279,12 +279,9 @@ func (inst *Instance) GrandmasterSettings() pmc.GrandmasterSettings
   `Instance` keeps the monotonic reading of the `now` it is given (it
   never calls `UTC` or `Round(0)`), so `Next` is immune to steps of the
   wall clock.
-- The TX timestamp timeout is protocol state. A Sync awaiting its
-  timestamp has a deadline TxTimestampTimeout after the `now` at which it
-  was produced, and `Next` includes that deadline. A `Tick` at or after
-  the deadline abandons the Sync and reports it in `MissedSync`, so the
-  caller can log it. `SyncFailed` abandons the Sync at once, when the
-  caller could not send it.
+- `Instance` has no TX timestamp timeout. `SyncFailed` abandons the Sync
+  awaiting its timestamp, when the caller could not send it or its
+  timestamp did not arrive in time.
 - A Sync that falls due while the previous one is still awaiting its
   timestamp is skipped. The Sync sequenceId advances with every Sync sent,
   whether or not a Follow_Up follows.
@@ -319,14 +316,15 @@ type Conn interface {
 }
 
 // Event reports the TX timestamp of the datagram sent as ID, or Err if it
-// could not be sent or has no hardware timestamp.
+// could not be sent, has no hardware timestamp, or its timestamp did not
+// arrive within the timeout.
 type Event struct {
 	ID  uint16
 	TS  ptime.Time
 	Err error
 }
 
-func NewSender(conn Conn) *Sender
+func NewSender(conn Conn, timeout time.Duration) *Sender
 func (s *Sender) Run(ctx context.Context, events chan<- Event)
 func (s *Sender) Send(id uint16, b []byte)
 ```
@@ -335,10 +333,12 @@ A `Sender` has two goroutines:
 
 - **owner**: takes each datagram to send, calls `Send`, and records the
   key the datagram was given against its identifier, before it handles
-  anything else. It matches each timestamp from the reader to an
-  identifier and reports an `Event`. Timestamps whose key it does not know
-  (late ones for datagrams no longer awaited) are dropped. The table of
-  keys is bounded, keeping only recent sends. A failed `sendto` is
+  anything else, with a deadline `timeout` after the send. It matches
+  each timestamp from the reader to an identifier and reports an `Event`.
+  When a deadline passes first, it reports the datagram as timed out and
+  forgets its key, so a timestamp that arrives later is dropped like any
+  other whose key it does not know. The table of keys is therefore
+  bounded by the datagrams still within their deadline. A failed `sendto` is
   reported at once as an `Event` with `Err`, and the owner handles the
   key offset that a failed `sendto` can cause, as the earlier code did by
   resyncing its counter.
@@ -357,8 +357,11 @@ returns once both goroutines have stopped, and only then closes the
 Stopping waits at most the reader's poll timeout. Every send between the
 goroutines, and to `events`, also selects on the context.
 
-`txts` has no timeouts of its own: the `Instance` decides when a Sync's
-timestamp is too late.
+The timeout belongs here, with the transport that waits for the
+timestamp, because it describes the hardware: how long the NIC or PHY
+may take to deliver a TX timestamp. Users set it as
+`ptp.server.txTimestampTimeout`; `time/app/daemon` resolves it with the
+other server settings and passes it down to the `Sender`.
 
 ## Running an instance: `ptpgm.InstanceWorker`
 
@@ -367,7 +370,7 @@ server process. Roughly:
 
 ```go
 func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn,
-	netCh <-chan NetEvent, lg *slog.Logger)
+	netCh <-chan NetEvent, txTimestampTimeout time.Duration, lg *slog.Logger)
 ```
 
 Its loop is the only goroutine that uses the `Instance`, and it only
@@ -388,8 +391,9 @@ of its own. Each I/O component is its own type in its own file in
   - **event receiver**: reads the event socket and delivers each message
     with its RX timestamp.
   - **Sync sender**: a `txts.Sender` on the transmit socket, with the
-    sequenceId as identifier; its events go to the loop, which passes
-    them to `SyncTimestamp` or `SyncFailed`.
+    sequenceId as identifier and txTimestampTimeout as its timeout; its
+    events go to the loop, which passes them to `SyncTimestamp` or
+    `SyncFailed`.
   - **general writer**: writes Follow_Up, Delay_Resp and Announce from a
     bounded queue. Handing it a message never blocks; when the queue is
     full the message is dropped and the drop reported for logging, since
@@ -578,8 +582,8 @@ latencies.
   rejected during validation, as is setting server-only `[ptp]` keys
   (`priority1`, `priority2`, `clockIdentity`) when `ptp.ptp4l` is used.
 - A portable function in `time/app/daemon` turns the configuration, the
-  interface's driver flags and its MAC address into a `ptp.Config`,
-  including txTimestampTimeout, and the reasons for the chosen defaults,
+  interface's driver flags and its MAC address into a `ptp.Config`, the
+  txTimestampTimeout for `txts`, and the reasons for the chosen defaults,
   which go in the startup log. It repeats the check that
   txTimestampTimeout is shorter than the Sync interval, for a defaulted
   value.
@@ -666,17 +670,16 @@ shorter than the Sync interval; a timeout that is not is a config error.
   deterministically and without fakes or `testing/synctest`: Delay_Resp
   from Delay_Req (copied fields, latency adjustment, domain filtering);
   Announce from the settings; Sync and Follow_Up pairing and sequenceIds;
-  timestamps that arrive late, after the deadline, or for a failed send;
-  a Sync falling due while one is outstanding; scheduling, including the
-  timestamp deadline in `Next` and a late `Tick`; network up and down;
+  stale timestamps and failed Syncs; a Sync falling due while one is
+  outstanding; scheduling, including a late `Tick`; network up and down;
   the management handling (SET, GET with and without a dataField, unknown
   ID, RESPONSE ignored) with requests built by `pmc`.
 - `time/lib/sockts`: decoding of the timestamping control messages and
   `sock_extended_err` against byte strings.
 - `time/internal/txts`: a `Sender` with a fake `Conn` in a
   `testing/synctest` bubble: matching keys to identifiers, a timestamp
-  that reaches the owner just after its send, late timestamps dropped, a
-  failed `sendto` and the key offset after it, the bounded key table, and
+  that reaches the owner just after its send, the timeout and a timestamp
+  arriving after it, a failed `sendto` and the key offset after it, and
   stopping with the `Conn` closed only after both goroutines have stopped.
 - `time/internal/ptpgm`: each component on its own (the management server
   answering requests; the general writer dropping when full; a network
