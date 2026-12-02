@@ -39,6 +39,7 @@ type Header struct {
 	LogMessageInterval    uint8
 }
 
+// MessageType returns the messageType in the low nibble of the first octet.
 func (h *Header) MessageType() MessageType {
 	return MessageType(h.MajorSdoIDMessageType & 0x0f)
 }
@@ -49,6 +50,7 @@ func (h *Header) SetMessageType(mt MessageType) {
 	h.MajorSdoIDMessageType |= uint8(mt) & 0x0f
 }
 
+// MajorSdoID returns the majorSdoId in the high nibble of the first octet.
 func (h *Header) MajorSdoID() uint8 {
 	return h.MajorSdoIDMessageType >> 4
 }
@@ -59,26 +61,32 @@ func (h *Header) SetMajorSdoID(id uint8) {
 	h.MajorSdoIDMessageType |= id << 4
 }
 
+// MajorVersion returns versionPTP, the low nibble of the version octet.
 func (h *Header) MajorVersion() uint8 {
 	return h.Version & 0x0f
 }
 
+// MinorVersion returns minorVersionPTP, the high nibble of the version octet.
 func (h *Header) MinorVersion() uint8 {
 	return h.Version >> 4
 }
 
+// SetVersion sets the version octet to PTP version 2 with the given minor version.
 func (h *Header) SetVersion(minor uint8) {
 	h.Version = (minor << 4) | VersionMajor
 }
 
+// TimeFlags returns the time flags in the second octet of flagField.
 func (h *Header) TimeFlags() TimeFlags {
 	return TimeFlags(h.FlagField & 0x00ff)
 }
 
+// SetTimeFlags sets the time flags in the second octet of flagField.
 func (h *Header) SetTimeFlags(tf TimeFlags) {
 	h.FlagField = (h.FlagField & 0xff00) | uint16(tf)
 }
 
+// SetLogMessageInterval sets logMessageInterval, encoding v as two's complement.
 func (h *Header) SetLogMessageInterval(v int8) {
 	h.LogMessageInterval = uint8(v)
 }

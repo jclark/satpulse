@@ -18,6 +18,7 @@ func AnyClockIdentity() ClockIdentity {
 	return ClockIdentity([8]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 }
 
+// IsZero reports whether id is all zeros.
 func (id ClockIdentity) IsZero() bool {
 	return id == ClockIdentity{}
 }
@@ -28,10 +29,12 @@ func (id ClockIdentity) String() string {
 		id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7])
 }
 
+// MarshalText returns id in the text format of String.
 func (id ClockIdentity) MarshalText() ([]byte, error) {
 	return []byte(id.String()), nil
 }
 
+// UnmarshalText parses text with ParseClockIdentity.
 func (id *ClockIdentity) UnmarshalText(text []byte) error {
 	parsed, err := ParseClockIdentity(string(text))
 	if err != nil {
