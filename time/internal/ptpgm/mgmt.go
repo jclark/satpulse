@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"time"
 )
 
 // mgmtRequest is a management request, to be answered on reply with the
@@ -15,7 +16,12 @@ type mgmtRequest struct {
 	reply chan<- []byte
 }
 
-const maxMgmtSize = 2048
+const (
+	maxMgmtSize = 2048
+	// mgmtWriteTimeout bounds a reply's write, so that a client that does
+	// not read its replies cannot stop others being served.
+	mgmtWriteTimeout = 100 * time.Millisecond
+)
 
 // runMgmtServer reads management requests from conn, delivers each on reqs,
 // and writes the reply it gets back, until ctx is canceled. It takes
@@ -52,6 +58,7 @@ func runMgmtServer(ctx context.Context, conn net.PacketConn, reqs chan<- mgmtReq
 		if reply == nil {
 			continue
 		}
+		_ = conn.SetWriteDeadline(time.Now().Add(mgmtWriteTimeout))
 		if _, err := conn.WriteTo(reply, addr); err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return

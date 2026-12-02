@@ -85,10 +85,12 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 	}
 	defer os.Remove(uds)
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	netCh := make(chan ptpgm.NetEvent)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 	wg.Go(func() { ptpgm.InstanceWorker(ctx, ptp.NewInstance(*ic), mgmt, netCh, settings.TxTimestampTimeout, lg) })
 	if err := serveNet(ctx, lg, w, netCh); err != nil {
 		return err
@@ -136,9 +138,7 @@ func serveNet(ctx context.Context, lg *slog.Logger, w *ifwait.IfWaiter, netCh ch
 		select {
 		case _, ok := <-w.SetCond(noCarrier):
 			if !ok {
-				lg.Warn("netlink error watching for loss of carrier", "interface", ifname, "err", w.Err())
-				<-ctx.Done()
-				return nil
+				return fmt.Errorf("watching interface %s for loss of carrier: %w", ifname, w.Err())
 			}
 		case <-ctx.Done():
 			return nil
@@ -166,12 +166,12 @@ func noCarrier(flags net.Flags) bool {
 	return flags&net.FlagRunning == 0
 }
 
-// openNet enables hardware timestamping on ifname and opens the sockets
-// that serve PTP on it.
+// openNet opens the sockets that serve PTP on ifname and enables hardware
+// timestamping on it. The sockets come first: binding ports 319 and 320
+// fails if another PTP server such as ptp4l has them, and that must be
+// found before changing the interface's timestamping configuration, which
+// the other server relies on.
 func openNet(ifname string) (*ptpgm.Net, error) {
-	if err := sockts.EnableHW(ifname, sockts.RxFilterPTPv2Event, sockts.RxFilterPTPv2L4Event); err != nil {
-		return nil, fmt.Errorf("enabling hardware timestamping on %s: %w", ifname, err)
-	}
 	rx, err := sockts.ListenRx(ifname, ptpMulticastAddr, ptpEventPort)
 	if err != nil {
 		return nil, err
@@ -187,7 +187,12 @@ func openNet(ifname string) (*ptpgm.Net, error) {
 		tx.Close()
 		return nil, err
 	}
-	return &ptpgm.Net{Rx: rx, Tx: tx, Gen: gen}, nil
+	n := &ptpgm.Net{Rx: rx, Tx: tx, Gen: gen}
+	if err := sockts.EnableHW(ifname, sockts.RxFilterPTPv2Event, sockts.RxFilterPTPv2L4Event); err != nil {
+		closeNet(n)
+		return nil, fmt.Errorf("enabling hardware timestamping on %s: %w", ifname, err)
+	}
+	return n, nil
 }
 
 func closeNet(n *ptpgm.Net) {

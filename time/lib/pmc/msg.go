@@ -224,15 +224,30 @@ func NewMgmtErrorStatusMsg(mes MgmtErrorStatus) *MgmtErrorStatusMsg {
 // UnmarshalMgmtPrefix decodes the prefix and management ID of a message with
 // a MANAGEMENT TLV, leaving the dataField undecoded. A server uses it to
 // dispatch a request: linuxptp's pmc sends a GET with a zero-filled
-// dataField, unless given -z, while other clients send none.
+// dataField, unless given -z, while other clients send none. It checks the
+// message type and version, and that messageLength and the TLV's
+// lengthField fit the data, so that the TLV ends at
+// SizeofMgmtMsgPrefix+TLVLength within data.
 func UnmarshalMgmtPrefix(data []byte) (*MgmtMsgPrefix, MgmtID, error) {
 	var f MgmtMsgPrefix
 	r := bytes.NewReader(data)
 	if err := binary.Read(r, binary.BigEndian, &f); err != nil {
 		return nil, 0, err
 	}
+	if f.MessageType() != ptpmsg.MessageTypeMgmt {
+		return nil, 0, fmt.Errorf("not a management message: messageType 0x%x", f.MessageType())
+	}
+	if f.MajorVersion() != ptpmsg.VersionMajor {
+		return nil, 0, fmt.Errorf("unsupported PTP major version %d", f.MajorVersion())
+	}
 	if f.TLVType != TLVTypeMgmt {
 		return nil, 0, fmt.Errorf("unsupported TLV type: 0x%04x", f.TLVType)
+	}
+	if int(f.MessageLength) > len(data) {
+		return nil, 0, fmt.Errorf("messageLength %d exceeds the %d bytes received", f.MessageLength, len(data))
+	}
+	if f.TLVLength < 2 || SizeofMgmtMsgPrefix+int(f.TLVLength) > int(f.MessageLength) {
+		return nil, 0, fmt.Errorf("TLV lengthField %d does not fit messageLength %d", f.TLVLength, f.MessageLength)
 	}
 	var mid MgmtID
 	if err := binary.Read(r, binary.BigEndian, &mid); err != nil {

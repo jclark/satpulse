@@ -382,6 +382,17 @@ func TestManagement(t *testing.T) {
 			name: "RESPONSE",
 			req:  mgmtRequest(t, getGSM, pmc.ActionResponse, 0),
 		},
+		{
+			name: "SET for another clock",
+			req:  targeted(mgmtRequest(t, pmc.NewMgmtSetMsg(InitialGrandmasterSettings()), pmc.ActionSet, 0), testClientID.ClockIdentity),
+		},
+		{
+			name: "GET for this clock",
+			req:  targeted(mgmtRequest(t, getGSM, pmc.ActionGet, 0), testClockID),
+			expect: func(req *pmc.MgmtMsgPrefix) pmc.MgmtMsg {
+				return pmc.NewMgmtResponseMsg(req, testPort, stored)
+			},
+		},
 	}
 	for _, tc := range tests {
 		reply, changed, err := inst.Management(tc.req)
@@ -412,6 +423,48 @@ func TestManagement(t *testing.T) {
 	}
 	if gs := inst.GrandmasterSettings(); gs != stored {
 		t.Errorf("settings %+v, want %+v", gs, stored)
+	}
+}
+
+// targeted returns req with its target clockIdentity set to id.
+func targeted(req []byte, id ptpmsg.ClockIdentity) []byte {
+	copy(req[ptpmsg.HeaderLength:], id[:])
+	return req
+}
+
+func TestManagementMalformed(t *testing.T) {
+	set := func(t *testing.T) []byte {
+		return mgmtRequest(t, pmc.NewMgmtSetMsg(InitialGrandmasterSettings()), pmc.ActionSet, 0)
+	}
+	tests := []struct {
+		name   string
+		modify func(b []byte) []byte
+	}{
+		{"messageLength beyond the data", func(b []byte) []byte { return b[:len(b)-1] }},
+		{"TLV beyond messageLength", func(b []byte) []byte {
+			binary.BigEndian.PutUint16(b[pmc.SizeofMgmtMsgPrefix-2:], uint16(len(b)))
+			return b
+		}},
+		{"SET whose TLV holds only the management ID", func(b []byte) []byte {
+			binary.BigEndian.PutUint16(b[pmc.SizeofMgmtMsgPrefix-2:], 2)
+			return b
+		}},
+		{"not a management message", func(b []byte) []byte {
+			b[0] = b[0]&0xf0 | byte(ptpmsg.MessageTypeSync)
+			return b
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := testInstance(1)
+			reply, changed, err := inst.Management(tc.modify(set(t)))
+			if err == nil {
+				t.Fatalf("expected error, got reply %v changed %v", reply, changed)
+			}
+			if gs := inst.GrandmasterSettings(); gs != InitialGrandmasterSettings() {
+				t.Errorf("settings changed to %+v", gs)
+			}
+		})
 	}
 }
 

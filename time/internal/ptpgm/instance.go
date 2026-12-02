@@ -23,6 +23,18 @@ type NetEvent struct {
 	Done chan<- struct{}
 }
 
+type instanceWorker struct {
+	ctx                context.Context
+	wg                 sync.WaitGroup // components other than those of sess
+	inst               *ptp.Instance
+	txTimestampTimeout time.Duration
+	lg                 *slog.Logger
+	sess               *netSession // nil while the network is down
+	syncErrLog         logRateLimiter
+	syncDropLog        logRateLimiter
+	genDropLog         logRateLimiter
+}
+
 // InstanceWorker runs inst until ctx is canceled: it answers management
 // requests on mgmt for the whole run, and serves PTP on the network whenever
 // netCh says the network is up, waiting up to txTimestampTimeout for each
@@ -72,17 +84,6 @@ func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn
 			timer.Reset(time.Until(next))
 		}
 	}
-}
-
-type instanceWorker struct {
-	ctx                context.Context
-	wg                 sync.WaitGroup // components other than those of sess
-	inst               *ptp.Instance
-	txTimestampTimeout time.Duration
-	lg                 *slog.Logger
-	sess               *netSession // nil while the network is down
-	syncErrLog         logRateLimiter
-	dropLog            logRateLimiter
 }
 
 func (w *instanceWorker) handleMgmt(req []byte) []byte {
@@ -143,12 +144,12 @@ func (w *instanceWorker) dispatch(out ptp.Output) {
 		return
 	}
 	if out.Sync != nil && !s.sendSync(out.SyncSeq, out.Sync) {
-		w.dropLog.warn(w.lg, "dropped Sync", errors.New("Sync sender busy"))
+		w.syncDropLog.warn(w.lg, "dropped Sync", errors.New("Sync sender busy"))
 		w.inst.SyncFailed(out.SyncSeq)
 	}
 	for _, b := range out.General {
 		if !s.sendGeneral(b) {
-			w.dropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))
+			w.genDropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))
 		}
 	}
 }

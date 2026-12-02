@@ -120,7 +120,7 @@ install: out/$(GOARCH)/satpulsed out/$(GOARCH)/satpulsetool out/$(GOARCH)/satpul
 
 uninstall:
 	systemctl stop 'satpulse@*.service'
-	systemctl stop satpulse-ptp.service
+	-systemctl stop satpulse-ptp.service
 	rm -f /etc/systemd/system/satpulse@.service
 	rm -f /etc/systemd/system/satpulse-ptp.service
 	rm -f /usr/local/sbin/satpulsed

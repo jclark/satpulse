@@ -571,7 +571,7 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 	} else {
 		id, err := ptpmsg.ClockIdentityFromMAC(mac)
 		if err != nil {
-			return nil, fmt.Errorf("deriving clockIdentity from interface %s MAC: %w", cfg.PHC.Interface, err)
+			return nil, configErrorf("cannot derive ptp.clockIdentity from the MAC address of interface %s (%v); set ptp.clockIdentity", cfg.PHC.Interface, err)
 		}
 		inst.ClockIdentity = id
 	}

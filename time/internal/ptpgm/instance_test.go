@@ -118,18 +118,24 @@ func (f *fakeTxConn) Close() error {
 	return nil
 }
 
-// fakeGeneralTx records the messages written. If block is non-nil, each
-// Write waits for it to be closed.
+// fakeGeneralTx records the messages written. If block is set, each Write
+// blocks until Close.
 type fakeGeneralTx struct {
-	mu     sync.Mutex
-	block  chan struct{}
-	sent   [][]byte
-	closed bool
+	mu       sync.Mutex
+	block    bool
+	closedCh chan struct{}
+	sent     [][]byte
+	closed   bool
+}
+
+func newFakeGeneralTx(block bool) *fakeGeneralTx {
+	return &fakeGeneralTx{block: block, closedCh: make(chan struct{})}
 }
 
 func (f *fakeGeneralTx) Write(b []byte) (int, error) {
-	if f.block != nil {
-		<-f.block
+	if f.block {
+		<-f.closedCh
+		return 0, net.ErrClosed
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -140,6 +146,9 @@ func (f *fakeGeneralTx) Write(b []byte) (int, error) {
 func (f *fakeGeneralTx) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.closed {
+		close(f.closedCh)
+	}
 	f.closed = true
 	return nil
 }
@@ -253,7 +262,7 @@ func TestInstanceWorker(t *testing.T) {
 			InstanceWorker(ctx, inst, mgmt, netCh, 10*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		}()
 
-		rx, tx, gen := newFakeEventRx(), newFakeTxConn(2), &fakeGeneralTx{}
+		rx, tx, gen := newFakeEventRx(), newFakeTxConn(2), newFakeGeneralTx(false)
 		netEvent(netCh, &Net{Rx: rx, Tx: tx, Gen: gen})
 		var req ptpmsg.DelayReqMsg
 		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
@@ -311,7 +320,7 @@ func TestInstanceWorker(t *testing.T) {
 		synctest.Wait()
 
 		// When it comes up again, the sequence numbers continue.
-		tx2, gen2 := newFakeTxConn(0), &fakeGeneralTx{}
+		tx2, gen2 := newFakeTxConn(0), newFakeGeneralTx(false)
 		netEvent(netCh, &Net{Rx: newFakeEventRx(), Tx: tx2, Gen: gen2})
 		time.Sleep(1100 * time.Millisecond)
 		synctest.Wait()

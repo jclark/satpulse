@@ -38,7 +38,7 @@ const (
 // when a more specific PTPv2 filter was requested) is accepted.
 func EnableHW(ifname string, rxFilters ...RxFilter) error {
 	if len(rxFilters) == 0 {
-		return errors.New("sockts.EnableHW: at least one rxFilter is required")
+		panic("sockts.EnableHW: at least one rxFilter is required")
 	}
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -91,7 +91,7 @@ type RxConn struct {
 // timestamping.
 func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 	if !group.Is4() || !group.IsMulticast() {
-		return nil, fmt.Errorf("sockts.ListenRx: %v is not an IPv4 multicast address", group)
+		panic(fmt.Sprintf("sockts.ListenRx: %v is not an IPv4 multicast address", group))
 	}
 	iface, err := net.InterfaceByName(ifname)
 	if err != nil {
@@ -180,7 +180,7 @@ type TxConn struct {
 // net.UDPConn, because Go's netpoller cannot wait for the error queue alone.
 func DialTx(ifname string, dst netip.AddrPort) (*TxConn, error) {
 	if !dst.Addr().Is4() {
-		return nil, fmt.Errorf("sockts.DialTx: %v is not an IPv4 address", dst.Addr())
+		panic(fmt.Sprintf("sockts.DialTx: %v is not an IPv4 address", dst.Addr()))
 	}
 	iface, err := net.InterfaceByName(ifname)
 	if err != nil {
@@ -222,13 +222,14 @@ func configureTxSocket(fd int, ifname string, ifindex int) error {
 	return nil
 }
 
-// Send sends b and returns the key that SOF_TIMESTAMPING_OPT_ID gives it:
-// the number of datagrams sent before it on the socket. A failed send may
+// Send sends b without blocking and returns the key that
+// SOF_TIMESTAMPING_OPT_ID gives it: the number of datagrams sent before it
+// on the socket. If the socket's send buffer is full, it fails. A failed send may
 // still use up a key in the kernel, in which case the keys of later
 // timestamps are higher than those Send returned.
 func (c *TxConn) Send(b []byte) (key uint32, err error) {
 	for {
-		err = unix.Sendto(c.fd, b, 0, c.dst)
+		err = unix.Sendto(c.fd, b, unix.MSG_DONTWAIT, c.dst)
 		if !errors.Is(err, unix.EINTR) {
 			break
 		}
@@ -289,7 +290,7 @@ func (c *TxConn) Close() error {
 // to dst. If localPort > 0, the socket binds to that local UDP port.
 func DialMulticast(ifname string, localPort int, dst netip.AddrPort) (*net.UDPConn, error) {
 	if !dst.Addr().Is4() {
-		return nil, fmt.Errorf("sockts.DialMulticast: %v is not an IPv4 address", dst.Addr())
+		panic(fmt.Sprintf("sockts.DialMulticast: %v is not an IPv4 address", dst.Addr()))
 	}
 	iface, err := net.InterfaceByName(ifname)
 	if err != nil {
@@ -354,13 +355,12 @@ func parseErrQueue(oob []byte) (ts ptime.Time, hasTS bool, ee unix.SockExtendedE
 		return 0, false, ee, false, fmt.Errorf("ParseSocketControlMessage: %w", err)
 	}
 	for _, cm := range cmsgs {
-		switch {
-		case cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SO_TIMESTAMPING_NEW:
+		if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SO_TIMESTAMPING_NEW {
 			ts, hasTS, err = decodeRawHWTimestamp64(cm.Data)
 			if err != nil {
 				return 0, false, ee, false, err
 			}
-		case cm.Header.Level == unix.SOL_IP && cm.Header.Type == unix.IP_RECVERR:
+		} else if cm.Header.Level == unix.SOL_IP && cm.Header.Type == unix.IP_RECVERR {
 			ee, err = decodeSockExtendedErr(cm.Data)
 			if err != nil {
 				return 0, false, ee, false, err

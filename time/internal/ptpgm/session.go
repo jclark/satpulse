@@ -97,8 +97,9 @@ func (s *netSession) sendGeneral(b []byte) bool {
 }
 
 // stop stops the session's components. It closes the EventRx to unblock the
-// receiver; the other transports are closed by their components. Wait for
-// them with s.wg.
+// receiver; the general writer closes its socket when the session's context
+// is canceled, which unblocks a write in progress, and the Sync sender never
+// blocks in a send. Wait for them with s.wg.
 func (s *netSession) stop() {
 	s.cancel()
 	_ = s.rx.Close()
@@ -124,9 +125,14 @@ func runReceiver(ctx context.Context, rx EventRx, out chan<- rxPacket, lg *slog.
 	}
 }
 
-// runGeneralWriter sends general messages, and closes gen before returning.
+// runGeneralWriter sends general messages until ctx is canceled. It closes
+// gen when ctx is canceled, so that a blocked write returns.
 func runGeneralWriter(ctx context.Context, gen GeneralTx, msgs <-chan []byte, lg *slog.Logger) {
-	defer func() { _ = gen.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = gen.Close() })
+	defer func() {
+		stop()
+		_ = gen.Close()
+	}()
 	var errLog logRateLimiter
 	for {
 		var b []byte

@@ -9,11 +9,11 @@ import (
 )
 
 // TestNetSession fills the general writer's queue while its socket is
-// blocked, then stops the session.
+// blocked, then stops the session, which must unblock the write.
 func TestNetSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tx := newFakeTxConn(0)
-		gen := &fakeGeneralTx{block: make(chan struct{})}
+		gen := newFakeGeneralTx(true)
 		s := startNetSession(t.Context(), &Net{Rx: newFakeEventRx(), Tx: tx, Gen: gen}, 10*time.Millisecond,
 			slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if !s.sendGeneral([]byte{0}) {
@@ -31,7 +31,6 @@ func TestNetSession(t *testing.T) {
 			t.Errorf("accepted %d messages while blocked, want %d", accepted, genQueueLen)
 		}
 		s.stop()
-		close(gen.block)
 		done := make(chan struct{})
 		go func() {
 			s.wg.Wait()

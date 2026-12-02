@@ -84,6 +84,20 @@ type rawTimestamp struct {
 	err error
 }
 
+// owner matches timestamps to the datagrams sent. It is used only by the
+// goroutine running Run.
+type owner struct {
+	pending []pendingSend // in the order sent, so keys and deadlines increase
+	offset  uint32        // added to the keys Send returns to get the kernel's
+	events  []Event       // events to report
+}
+
+type pendingSend struct {
+	id       uint16
+	key      uint32
+	deadline time.Time
+}
+
 // Run sends the datagrams given to Send and reports an Event for each on
 // events, until ctx is canceled. It returns once its goroutines have
 // stopped, after closing the Conn.
@@ -165,20 +179,6 @@ func (s *Sender) runReader(ctx context.Context, out chan<- rawTimestamp) {
 			}
 		}
 	}
-}
-
-// owner matches timestamps to the datagrams sent. It is used only by the
-// goroutine running Run.
-type owner struct {
-	pending []pendingSend // in the order sent, so keys and deadlines increase
-	offset  uint32        // added to the keys Send returns to get the kernel's
-	events  []Event       // events to report
-}
-
-type pendingSend struct {
-	id       uint16
-	key      uint32
-	deadline time.Time
 }
 
 func (o *owner) sent(id uint16, key uint32, deadline time.Time) {
