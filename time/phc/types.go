@@ -46,8 +46,11 @@ const (
 	DriverKnown
 	DriverPoll4Hz
 	DriverCarrier
-	DriverEdges DriverFlags = DriverOneEdge | DriverBothEdges
+	DriverNoPTPv21 // packet timestamper does not timestamp PTPv2.1
+	DriverSlowTxTS // TX timestamps are slow (e.g. read over MDIO)
 )
+
+const DriverEdges DriverFlags = DriverOneEdge | DriverBothEdges
 
 func (flags DriverFlags) Edges() int {
 	return int(flags & DriverEdges)

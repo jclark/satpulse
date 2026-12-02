@@ -221,6 +221,56 @@ func NewMgmtErrorStatusMsg(mes MgmtErrorStatus) *MgmtErrorStatusMsg {
 	return msg
 }
 
+// UnmarshalMgmtPrefix decodes the prefix and management ID of a message with
+// a MANAGEMENT TLV, leaving the dataField undecoded. A server uses it to
+// dispatch a request: linuxptp's pmc sends a GET with a zero-filled
+// dataField, unless given -z, while other clients send none.
+func UnmarshalMgmtPrefix(data []byte) (*MgmtMsgPrefix, MgmtID, error) {
+	var f MgmtMsgPrefix
+	r := bytes.NewReader(data)
+	if err := binary.Read(r, binary.BigEndian, &f); err != nil {
+		return nil, 0, err
+	}
+	if f.TLVType != TLVTypeMgmt {
+		return nil, 0, fmt.Errorf("unsupported TLV type: 0x%04x", f.TLVType)
+	}
+	var mid MgmtID
+	if err := binary.Read(r, binary.BigEndian, &mid); err != nil {
+		return nil, 0, err
+	}
+	return &f, mid, nil
+}
+
+// NewMgmtResponseMsg builds a RESPONSE carrying data in reply to req, sent
+// from sourcePort.
+func NewMgmtResponseMsg[D MgmtData](req *MgmtMsgPrefix, sourcePort ptp.PortIdentity, data D) *MgmtMsgWithValue[MgmtValue[D]] {
+	msg := new(MgmtMsgWithValue[MgmtValue[D]])
+	initPrefix(&msg.MgmtMsgPrefix, ActionResponse)
+	initResponsePrefix(&msg.MgmtMsgPrefix, req, sourcePort)
+	msg.V.MgmtID = data.MgmtID()
+	msg.V.Data = data
+	return msg
+}
+
+// NewMgmtErrorResponseMsg builds a MANAGEMENT_ERROR_STATUS RESPONSE in reply
+// to req for management ID mid, sent from sourcePort.
+func NewMgmtErrorResponseMsg(req *MgmtMsgPrefix, sourcePort ptp.PortIdentity, errID MgmtErrorID, mid MgmtID) *MgmtErrorStatusMsg {
+	msg := NewMgmtErrorStatusMsg(MgmtErrorStatus{MgmtErrorID: errID, MgmtID: mid})
+	initResponsePrefix(&msg.MgmtMsgPrefix, req, sourcePort)
+	return msg
+}
+
+// initResponsePrefix sets what pmc.Client.Recv checks: the sequenceId and
+// the targetPortIdentity, which is the requester's sourcePortIdentity.
+func initResponsePrefix(resp, req *MgmtMsgPrefix, sourcePort ptp.PortIdentity) {
+	resp.SetMajorSdoID(req.MajorSdoID())
+	resp.DomainNumber = req.DomainNumber
+	resp.MinorSdoID = req.MinorSdoID
+	resp.SourcePortIdentity = sourcePort
+	resp.SequenceID = req.SequenceID
+	resp.TargetPortIdentity = req.SourcePortIdentity
+}
+
 type MsgPreparer struct {
 	sequenceID   atomic.Uint32
 	PortNumber   uint16

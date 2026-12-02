@@ -35,7 +35,8 @@ func TestPhyIDDriverFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if PhyIDDriverFlags(id)&(DriverKnown|DriverBothEdges|DriverPoll4Hz) != DriverKnown|DriverPoll4Hz {
-		t.Errorf("PhyIDDriverFlags(%v) = %v, want %v", id, PhyIDDriverFlags(id), DriverKnown|DriverPoll4Hz)	
+	want := DriverKnown | DriverOneEdge | DriverPoll4Hz | DriverCarrier | DriverNoPTPv21 | DriverSlowTxTS
+	if got := PhyIDDriverFlags(id); got != want {
+		t.Errorf("PhyIDDriverFlags(%v) = %v, want %v", id, got, want)
 	}
 }

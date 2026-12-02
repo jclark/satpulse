@@ -286,14 +286,14 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 	)
 	// The PHC sync controller owns gm.Close(), which in turn shuts down the
 	// PTP4L worker by closing its request channel.
-	if clk != nil && cfg.PTP.PTP4L != nil {
+	if clk != nil && cfg.PTP.UDSAddress() != "" {
 		pmcClient, err = cfg.PTP.NewClient()
 		if err != nil {
 			return err
 		}
 		cq, err := cfg.PTP.ClockQuality()
 		if err != nil {
-			return err
+			return &configError{err: err}
 		}
 		gm, gmUpdateCh = ptpgm.NewGrandmaster(ptpgm.Config{
 			InSyncClockQuality: cq,

@@ -1,6 +1,7 @@
 package pmc
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -110,5 +111,135 @@ func TestError(t *testing.T) {
 	_, err := UnmarshalMgmtMsg([]byte(errMsg))
 	if err != nil {
 		t.Fatalf("UnmarshalMgmtMsg failed: %v", err)
+	}
+}
+
+func TestUnmarshalMgmtPrefix(t *testing.T) {
+	type result struct {
+		Action     Action
+		SequenceID uint16
+		MgmtID     MgmtID
+	}
+	get := NewMgmtGetMsg(MIDGrandmasterSettings)
+	get.SequenceID = 7
+	getData, err := get.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		data      []byte
+		expect    result
+		expectErr bool
+	}{
+		{
+			name:   "GET without dataField",
+			data:   getData,
+			expect: result{ActionGet, 7, MIDGrandmasterSettings},
+		},
+		{
+			// linuxptp's pmc fills the dataField of a GET with zeros unless given -z
+			name:   "GET with zero-filled dataField",
+			data:   append(slices.Clone(getData), make([]byte, 8)...),
+			expect: result{ActionGet, 7, MIDGrandmasterSettings},
+		},
+		{
+			name:   "SET",
+			data:   []byte(msg),
+			expect: result{ActionSet, 0, MIDGrandmasterSettings},
+		},
+		{
+			name:      "MANAGEMENT_ERROR_STATUS TLV",
+			data:      []byte(errMsg),
+			expectErr: true,
+		},
+		{
+			name:      "truncated",
+			data:      getData[:SizeofMgmtMsgPrefix],
+			expectErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix, mid, err := UnmarshalMgmtPrefix(tc.data)
+			if tc.expectErr {
+				if err == nil {
+					t.Fatalf("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got := result{prefix.ActionField, prefix.SequenceID, mid}
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("got  %+v\nwant %+v", got, tc.expect)
+			}
+		})
+	}
+}
+
+func TestMgmtResponses(t *testing.T) {
+	req := NewMgmtGetMsg(MIDGrandmasterSettings)
+	req.SetMajorSdoID(1)
+	req.DomainNumber = 3
+	req.MinorSdoID = 2
+	req.SequenceID = 42
+	req.SourcePortIdentity = ptp.PortIdentity{ClockIdentity: ptp.ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, PortNumber: testPID}
+	src := ptp.PortIdentity{ClockIdentity: ptp.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}, PortNumber: 1}
+	prefix := func(length uint16, tlvType TLVType) MgmtMsgPrefix {
+		return MgmtMsgPrefix{
+			Header: ptp.Header{
+				MajorSdoIDMessageType: 0x1d,
+				Version:               0x12,
+				MessageLength:         length,
+				DomainNumber:          3,
+				MinorSdoID:            2,
+				SourcePortIdentity:    src,
+				SequenceID:            42,
+				LogMessageInterval:    0x7f,
+			},
+			TargetPortIdentity: req.SourcePortIdentity,
+			ActionField:        ActionResponse,
+			TLVType:            tlvType,
+			TLVLength:          length - SizeofMgmtMsgPrefix,
+		}
+	}
+	tests := []struct {
+		name   string
+		resp   MgmtMsg
+		expect MgmtMsg
+	}{
+		{
+			name: "GRANDMASTER_SETTINGS_NP",
+			resp: NewMgmtResponseMsg(&req.MgmtMsgPrefix, src, gsmData),
+			expect: &GrandmasterSettingsMsg{
+				MgmtMsgPrefix: prefix(62, TLVTypeMgmt),
+				V:             MgmtValue[GrandmasterSettings]{MIDGrandmasterSettings, gsmData},
+			},
+		},
+		{
+			name: "NO_SUCH_ID",
+			resp: NewMgmtErrorResponseMsg(&req.MgmtMsgPrefix, src, MEIDNoSuchID, MgmtID(0x2011)),
+			expect: &MgmtErrorStatusMsg{
+				MgmtMsgPrefix: prefix(60, TLVTypeMgmtErrorStatus),
+				V:             MgmtErrorStatus{MgmtErrorID: MEIDNoSuchID, MgmtID: 0x2011},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := tc.resp.MarshalBinary()
+			if err != nil {
+				t.Fatalf("MarshalBinary failed: %v", err)
+			}
+			got, err := UnmarshalMgmtMsg(data)
+			if err != nil {
+				t.Fatalf("UnmarshalMgmtMsg failed: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("got  %+v\nwant %+v", got, tc.expect)
+			}
+		})
 	}
 }

@@ -17,13 +17,12 @@ import (
 	"github.com/jclark/satpulse/gps/app/serialpps"
 	"github.com/jclark/satpulse/gps/app/stream"
 	"github.com/jclark/satpulse/gps/ptime"
+	"github.com/jclark/satpulse/time/app/ptpd"
 	"github.com/jclark/satpulse/time/internal/phcsync"
 	"github.com/jclark/satpulse/time/internal/proxy"
 	"github.com/jclark/satpulse/time/internal/refclock"
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
-	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/jclark/satpulse/time/sockrefclock"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -42,7 +41,7 @@ type Config struct {
 	Stream     stream.Config
 	HTTP       []HTTPConfig
 	LeapSecond LeapSecondConfig
-	PTP        PTPConfig
+	PTP        ptpd.PTPConfig
 	NTP        NTPConfig
 	Log        LogConfig
 }
@@ -87,20 +86,6 @@ type LeapSecondConfig struct {
 	Date   toml.LocalDate `toml:"date"`
 	Before uint8          `toml:"before"`
 	After  uint8          `toml:"after"`
-}
-
-type PTPConfig struct {
-	ClockAccuracy           int64        `toml:"clockAccuracy"`
-	OffsetScaledLogVariance uint16       `toml:"offsetScaledLogVariance"`
-	AllanDeviation          float64      `toml:"allanDeviation"`
-	DomainNumber            uint8        `toml:"domainNumber"`
-	MajorSdoID              uint8        `toml:"majorSdoId"`
-	MinorSdoID              uint8        `toml:"minorSdoId"`
-	PTP4L                   *PTP4LConfig `toml:"ptp4l"`
-}
-
-type PTP4LConfig struct {
-	UDSAddress string `toml:"udsAddress"`
 }
 
 type NTPConfig struct {
@@ -185,8 +170,7 @@ func defaultConfig() *Config {
 	cfg.LeapSecond = leapSecondDefault
 	cfg.Log.Interval = 30
 	cfg.Log.Dir = "/var/log/satpulse"
-	cfg.PTP.ClockAccuracy = 150
-	cfg.PTP.OffsetScaledLogVariance = ptp.OffsetScaledLogVarianceUnknown
+	cfg.PTP = ptpd.DefaultPTPConfig()
 	cfg.Sync = phcsync.DefaultConfig()
 	return cfg
 }
@@ -266,6 +250,9 @@ func (cfg *Config) Validate(lg *slog.Logger) error {
 		return &configError{err: err}
 	}
 	if err := cfg.Stream.Validate(); err != nil {
+		return &configError{err: err}
+	}
+	if err := cfg.PTP.Validate(); err != nil {
 		return &configError{err: err}
 	}
 	return nil
@@ -376,43 +363,6 @@ func (cfg *Config) shmFixedPrecision() *int8 {
 		return &p
 	}
 	return nil
-}
-
-func (cfg *PTPConfig) NewClient() (*pmc.Client, error) {
-	ptp4l := cfg.PTP4L
-	if ptp4l == nil {
-		return nil, nil
-	}
-	cc := pmc.NewClientConfig()
-	cc.RemoteSocketPath = ptp4l.UDSAddress
-	cl, err := pmc.NewClient(cc)
-	if err != nil {
-		return nil, err
-	}
-	cl.DomainNumber = cfg.DomainNumber
-	cl.MajorSdoID = cfg.MajorSdoID
-	cl.MinorSdoID = cfg.MinorSdoID
-	return cl, nil
-}
-
-// ClockQuality returns the PTP ClockQuality for when the clock is in sync.
-func (cfg *PTPConfig) ClockQuality() (ptp.ClockQuality, error) {
-	acc := ptp.DurationToClockAccuracy(time.Duration(cfg.ClockAccuracy) * time.Nanosecond)
-	if acc == 0 {
-		return ptp.ClockQuality{}, configErrorf("ptp.clockAccuracy %d ns: out of range", cfg.ClockAccuracy)
-	}
-	oslv := cfg.OffsetScaledLogVariance
-	if cfg.AllanDeviation != 0 {
-		if cfg.OffsetScaledLogVariance != ptp.OffsetScaledLogVarianceUnknown {
-			return ptp.ClockQuality{}, configErrorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
-		}
-		oslv = ptp.AdevToOffsetScaledLogVariance(cfg.AllanDeviation, 1.0)
-	}
-	return ptp.ClockQuality{
-		ClockClass:              ptp.ClockClassSyncPrimaryRef,
-		ClockAccuracy:           acc,
-		OffsetScaledLogVariance: oslv,
-	}, nil
 }
 
 // ClockPath returns the path for the clock log file.

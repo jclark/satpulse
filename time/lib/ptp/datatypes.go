@@ -4,15 +4,108 @@ package ptp
 // These are defined in Section 5.3 of the standard.
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
+	"strings"
 	"time"
+
+	"github.com/jclark/satpulse/gps/ptime"
 )
 
 type ClockIdentity [8]byte
 
 func AnyClockIdentity() ClockIdentity {
 	return ClockIdentity([8]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+}
+
+func (id ClockIdentity) IsZero() bool {
+	return id == ClockIdentity{}
+}
+
+// String returns id in the format linuxptp uses, such as 001122.fffe.334455.
+func (id ClockIdentity) String() string {
+	return fmt.Sprintf("%02x%02x%02x.%02x%02x.%02x%02x%02x",
+		id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7])
+}
+
+func (id ClockIdentity) MarshalText() ([]byte, error) {
+	return []byte(id.String()), nil
+}
+
+func (id *ClockIdentity) UnmarshalText(text []byte) error {
+	parsed, err := ParseClockIdentity(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// ParseClockIdentity parses a clockIdentity in the format linuxptp uses,
+// such as 001122.fffe.334455.
+func ParseClockIdentity(s string) (ClockIdentity, error) {
+	var id ClockIdentity
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 || len(parts[0]) != 6 || len(parts[1]) != 4 || len(parts[2]) != 6 {
+		return id, fmt.Errorf("invalid clockIdentity %q: expected xxxxxx.xxxx.xxxxxx", s)
+	}
+	if _, err := hex.Decode(id[:], []byte(strings.Join(parts, ""))); err != nil {
+		return id, fmt.Errorf("invalid clockIdentity %q: %w", s, err)
+	}
+	return id, nil
+}
+
+// ClockIdentityFromMAC derives a PTP ClockIdentity from an EUI-48 (6-byte) or
+// EUI-64 (8-byte) MAC address. For EUI-48 a:b:c:d:e:f, this produces
+// a:b:c:ff:fe:d:e:f, matching linuxptp.
+func ClockIdentityFromMAC(mac []byte) (ClockIdentity, error) {
+	var id ClockIdentity
+	switch len(mac) {
+	case 6:
+		id[0], id[1], id[2] = mac[0], mac[1], mac[2]
+		id[3], id[4] = 0xff, 0xfe
+		id[5], id[6], id[7] = mac[3], mac[4], mac[5]
+		return id, nil
+	case 8:
+		copy(id[:], mac)
+		return id, nil
+	default:
+		return id, fmt.Errorf("invalid MAC address length %d", len(mac))
+	}
+}
+
+// Timestamp represents an IEEE 1588 Timestamp (48-bit seconds + 32-bit nanoseconds).
+type Timestamp struct {
+	SecondsMSB  uint16
+	SecondsLSB  uint32
+	Nanoseconds uint32
+}
+
+// TimestampFromTime converts a ptime.Time (nanoseconds since 1970-01-01T00:00:00 TAI)
+// to a PTP Timestamp. Non-positive values return the zero Timestamp.
+func TimestampFromTime(t ptime.Time) Timestamp {
+	if t <= 0 {
+		return Timestamp{}
+	}
+	ns := uint64(t)
+	sec := ns / 1_000_000_000
+	nsec := uint32(ns % 1_000_000_000)
+	return Timestamp{
+		SecondsMSB:  uint16(sec >> 32),
+		SecondsLSB:  uint32(sec),
+		Nanoseconds: nsec,
+	}
+}
+
+// Seconds returns the 48-bit seconds field of the Timestamp.
+func (ts Timestamp) Seconds() uint64 {
+	return uint64(ts.SecondsMSB)<<32 | uint64(ts.SecondsLSB)
+}
+
+// Time converts a PTP Timestamp to ptime.Time.
+func (ts Timestamp) Time() ptime.Time {
+	return ptime.Time(ts.Seconds()*1_000_000_000 + uint64(ts.Nanoseconds))
 }
 
 type PortIdentity struct {
@@ -222,7 +315,7 @@ func AdevToOffsetScaledLogVariance(adev, tau float64) uint16 {
 	return uint16(offsetScaled)
 }
 
-// Same as high bits of FlagField in the header
+// Same as low byte (second octet) of FlagField in the header
 type TimeFlags uint8
 
 const (

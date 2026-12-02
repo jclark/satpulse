@@ -26,6 +26,8 @@ These packages provide entry points for the SatPulse executables. They are in th
 
 `cmd/satpulsed` provides main for satpulsed.
 
+`cmd/satpulseptpd` provides main for satpulseptpd, the minimal Linux PTP grandmaster server.
+
 `cmd/satpulsetool` provides main for satpulsetool.
 
 `cmd/satpulsewb` provides main for satpulsewb, which serves SatPulse Workbench, the browser GUI for interactive GPS receiver configuration and monitoring. It adapts `gps/app/session` to HTTP: session methods become POST endpoints, snapshots GET endpoints, and session events an SSE stream, with a latest-event-per-name cache priming late-joining clients and the high-rate packet stream gated on a subscriber being connected. A per-run token guards the API and event stream, while a newest-window-wins write seat limits mutating operations to one browser window at a time: the per-claim seat value is carried on writer POSTs and broadcast as a sticky `writer` SSE event, so every other window is a live read-only viewer and no stream is ever terminated. Message files are chosen from the library (`msgfile.go`): the catalog endpoint lists the names `msgfile.ListNames` finds in `SATPULSE_GPSMSG_PATH` directories followed by the built-in library, preselecting the session vendor; the select endpoint resolves a name with `msgfile.FindName`, whose validation is the traversal guard, and loads it through the directory's `Load` method. The frontend is the Vite build output of `webui/packages/workbench-http`, embedded as checked-in assets under `dist/` (rebuilt by go generate, like `time/internal/web`).
@@ -206,6 +208,8 @@ These packages provide daemon orchestration and CLI. They are in the command lay
 
 `time/app/daemon` implements the satpulsed daemon. It orchestrates all the parts of the satpulsed program. It also handles the TOML config file and provides HTTP endpoints for the web interface and metrics.
 
+`time/app/ptpd` implements the satpulseptpd PTP grandmaster server, handling Sync/Follow_Up, Delay_Req/Delay_Resp, Announce, and PTP management (`GRANDMASTER_SETTINGS_NP`) messages. It also defines the `[ptp]` table of `satpulse.toml`, which `time/app/daemon` imports, so that satpulsed and satpulseptpd share one definition of it.
+
 `time/app/syncsimcmd` implements the `syncsim` subcommand of satpulsetool. It parses configuration and command-line arguments, then orchestrates a discrete-event simulation of the synchronization system using `time/internal/syncsim`.
 
 `time/app/serialcmd` implements the `serial` subcommand of satpulsetool, including serial PPS edge monitoring through `gps/app/serialpps`.
@@ -248,9 +252,11 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 These packages are reusable libraries for time synchronization. They are in the library layer.
 
-`time/lib/ptp` defines IEEE 1588 data types and the common PTP message header.
+`time/lib/ptp` defines IEEE 1588 data types, header, and message structs (`Sync`, `Delay_Req`, `Follow_Up`, `Delay_Resp`, `Announce`).
 
-`time/lib/pmc` implements a PTP management client. It uses `time/lib/ptp` for the data types and header shared with other PTP messages.
+`time/lib/pmc` implements PTP management message marshaling/unmarshaling and a management client. It uses `time/lib/ptp` for the data types and header shared with other PTP messages.
+
+`time/lib/sockts` wraps Linux hardware packet timestamping (`SIOCSHWTSTAMP`, `SO_TIMESTAMPING_NEW`, `MSG_ERRQUEUE`) for UDP multicast sockets, returning raw hardware timestamps as `ptime.Time`.
 
 `time/lib/ifwait` uses the Linux kernel's netlink subsystem to wait for changes in a network interface's status.
 

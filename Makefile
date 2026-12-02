@@ -41,7 +41,7 @@ GOARM=6
 ALL_GOARCH=arm64 amd64 arm
 TOMLS:=$(patsubst %,out/%/satpulse.toml,$(ALL_GOARCH))
 ARCH:=$(shell uname -m)
-MAN_PAGES=satpulsetool.1 satpulsetool-gps.1 satpulsetool-serial.1 satpulsetool-pack.1 satpulsetool-scan.1 satpulsetool-sdp.1 satpulsetool-syncsim.1 satpulsetool-convobs.1 satpulsewb.1 satpulse.toml.5 satpulsed.8
+MAN_PAGES=satpulsetool.1 satpulsetool-gps.1 satpulsetool-serial.1 satpulsetool-pack.1 satpulsetool-scan.1 satpulsetool-sdp.1 satpulsetool-syncsim.1 satpulsetool-convobs.1 satpulsewb.1 satpulse.toml.5 satpulsed.8 satpulseptpd.8
 MAN_TARGETS = $(addprefix out/, $(MAN_PAGES))
 MAN_GZ_TARGETS = $(addsuffix .gz, $(MAN_TARGETS))
 MAN_TXT_TARGETS = $(addsuffix .txt, $(MAN_TARGETS))
@@ -88,14 +88,18 @@ out/%.txt: docs/man/%.md
 out/%.gz: out/%
 	gzip -c $< > $@
 
-install: out/$(GOARCH)/satpulsed out/$(GOARCH)/satpulsetool out/$(GOARCH)/satpulsewb out/$(GOARCH)/satpulse.toml $(MAN_TARGETS) gpsmsg
+install: out/$(GOARCH)/satpulsed out/$(GOARCH)/satpulseptpd out/$(GOARCH)/satpulsetool out/$(GOARCH)/satpulsewb out/$(GOARCH)/satpulse.toml $(MAN_TARGETS) gpsmsg
 	install out/$(GOARCH)/satpulsed /usr/local/sbin/satpulsed
+	install out/$(GOARCH)/satpulseptpd /usr/local/sbin/satpulseptpd
 	install out/$(GOARCH)/satpulsetool /usr/local/bin/satpulsetool
 	install out/$(GOARCH)/satpulsewb /usr/local/bin/satpulsewb
 	sed -e 's;/etc/satpulse.toml;$(CONFIG_FILE);g' \
 	  -e 's;/etc/satpulse.d/;/usr/local/etc/satpulse.d/;g' \
 	  -e 's;/usr/sbin/satpulsed;/usr/local/sbin/satpulsed;g' \
 	  configs/satpulse@.service >/etc/systemd/system/satpulse@.service
+	sed -e 's;/etc/satpulse.toml;$(CONFIG_FILE);g' \
+	  -e 's;/usr/sbin/satpulseptpd;/usr/local/sbin/satpulseptpd;g' \
+	  configs/satpulseptpd.service >/etc/systemd/system/satpulseptpd.service
 	[ -f "$(CONFIG_FILE)" ] || sed -e '/^#:schema /s;/usr/;/usr/local/;' out/$(GOARCH)/satpulse.toml >"$(CONFIG_FILE)"
 	install -m 644 -D configs/config-schema.json /usr/local/share/doc/satpulse/config-schema.json
 	for f in `cat out/gpsmsg.files`; do \
@@ -113,12 +117,16 @@ install: out/$(GOARCH)/satpulsed out/$(GOARCH)/satpulsetool out/$(GOARCH)/satpul
 	install -D -m 644 out/satpulse.toml.5 /usr/local/share/man/man5/satpulse.toml.5
 	install -d /usr/local/share/man/man8
 	sed 's;/etc/satpulse.toml;$(CONFIG_FILE);g' out/satpulsed.8 > /usr/local/share/man/man8/satpulsed.8
+	sed 's;/etc/satpulse.toml;$(CONFIG_FILE);g' out/satpulseptpd.8 > /usr/local/share/man/man8/satpulseptpd.8
 	systemctl daemon-reload
 
 uninstall:
 	systemctl stop 'satpulse@*.service'
+	systemctl stop satpulseptpd.service
 	rm -f /etc/systemd/system/satpulse@.service
+	rm -f /etc/systemd/system/satpulseptpd.service
 	rm -f /usr/local/sbin/satpulsed
+	rm -f /usr/local/sbin/satpulseptpd
 	rm -f /usr/local/bin/satpulsetool
 	rm -f /usr/local/bin/satpulsewb
 	# we don't uninstall /usr/local/etc/satpulse.toml
@@ -135,6 +143,7 @@ uninstall:
 	rm -f /usr/local/share/man/man1/satpulsewb.1
 	rm -f /usr/local/share/man/man5/satpulse.toml.5
 	rm -f /usr/local/share/man/man8/satpulsed.8
+	rm -f /usr/local/share/man/man8/satpulseptpd.8
 	systemctl daemon-reload
 
 test:
@@ -186,6 +195,7 @@ $(DEB_PATTERN): $(ALL_GOARCH) $(TOMLS) $(MAN_GZ_TARGETS) gpsmsg
 	install -D -m 644 debian/conffiles out/$*/deb/DEBIAN/conffiles
 	install -D debian/postinst out/$*/deb/DEBIAN/postinst
 	install -D out/$(DEB_GOARCH)/satpulsed out/$*/deb/usr/sbin/satpulsed
+	install -D out/$(DEB_GOARCH)/satpulseptpd out/$*/deb/usr/sbin/satpulseptpd
 	install -D out/$(DEB_GOARCH)/satpulsetool out/$*/deb/usr/bin/satpulsetool
 	install -D out/$(DEB_GOARCH)/satpulsewb out/$*/deb/usr/bin/satpulsewb
 	install -D -m 644 out/$(DEB_GOARCH)/satpulse.toml out/$*/deb/etc/satpulse.toml
@@ -197,6 +207,7 @@ $(DEB_PATTERN): $(ALL_GOARCH) $(TOMLS) $(MAN_GZ_TARGETS) gpsmsg
 	done
 	install -D -m 644 LICENSE out/$*/deb/usr/share/doc/satpulse/copyright
 	install -D -m 644 configs/satpulse@.service out/$*/deb/lib/systemd/system/satpulse@.service
+	install -D -m 644 configs/satpulseptpd.service out/$*/deb/lib/systemd/system/satpulseptpd.service
 	install -D -m 644 out/satpulsetool.1.gz out/$*/deb/usr/share/man/man1/satpulsetool.1.gz
 	install -D -m 644 out/satpulsetool-gps.1.gz out/$*/deb/usr/share/man/man1/satpulsetool-gps.1.gz
 	install -D -m 644 out/satpulsetool-serial.1.gz out/$*/deb/usr/share/man/man1/satpulsetool-serial.1.gz
@@ -208,6 +219,7 @@ $(DEB_PATTERN): $(ALL_GOARCH) $(TOMLS) $(MAN_GZ_TARGETS) gpsmsg
 	install -D -m 644 out/satpulsewb.1.gz out/$*/deb/usr/share/man/man1/satpulsewb.1.gz
 	install -D -m 644 out/satpulse.toml.5.gz out/$*/deb/usr/share/man/man5/satpulse.toml.5.gz
 	install -D -m 644 out/satpulsed.8.gz out/$*/deb/usr/share/man/man8/satpulsed.8.gz
+	install -D -m 644 out/satpulseptpd.8.gz out/$*/deb/usr/share/man/man8/satpulseptpd.8.gz
 	installed_size=`du -s -k out/$*/deb | cut -f1`;\
 	sed -e '/^Architecture:/s/any/$*/' -e '/^Package:/a\
 	Version: $(DEB_PKG_VERSION)' -e '/^Maintainer:/a\
