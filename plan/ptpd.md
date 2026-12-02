@@ -304,12 +304,53 @@ on the socket's error queue, identified by the key that `OPT_ID` gave the
 packet. `time/internal/txts` turns that into a sender whose timestamps
 are reported as events tagged with the caller's own identifiers. It is not
 PTP-specific. It uses goroutines, so it is in the application layer, built
-on the `time/lib/sockts` primitives. Roughly:
+on the `time/lib/sockts` primitives.
+
+### Keys
+
+How a sender knows which key a datagram got depends on the kernel:
+
+- **Explicit keys (Linux 6.13 and later).** The `SCM_TS_OPT_ID` control
+  message (commit 4aecca4c7680, first in v6.13) sets the key of each UDP
+  datagram, overriding the socket's counter. `txts` gives every datagram
+  its own key, so matching a timestamp is an exact lookup, and a late
+  timestamp for a datagram no longer awaited cannot be mistaken for
+  another. chrony uses explicit IDs in the same way.
+- **The socket's counter (Linux 6.12 and earlier).** Without
+  `SCM_TS_OPT_ID`, the kernel numbers the datagrams sent on the socket
+  from 0, and the sender predicts each key. Since v6.8 (commit
+  488b6d91b071), a send that fails while the datagram is being built
+  gives its key back, but a failure after that, or a timestamp that never
+  arrives, can leave predictions and late timestamps out of step. So on
+  these kernels `txts` accepts a timestamp only for the exact key it
+  predicted, and after any failed send or timeout it reopens the transmit
+  socket: the new socket's counter starts at 0, and late timestamps go to
+  the old socket's error queue and are discarded with it. This is what
+  ptp4l relies on: it allows one outstanding TX timestamp, and a missing
+  one faults the port, which closes and reopens its sockets.
+
+Debian 13's kernel (6.12) and Raspberry Pi OS bookworm's (6.12) do not
+have `SCM_TS_OPT_ID`; Raspberry Pi's rpi-6.18.y and Fedora's 7.x do. Both
+ways are needed.
+
+`sockts.TxConn.Send` sends with `SCM_TS_OPT_ID`. A kernel without it
+rejects the unknown control message with `EINVAL` (as v6.12's
+`__sock_cmsg_send` does), so on `EINVAL`, `Send` sends the datagram again
+without it; if that succeeds, the connection uses the socket's counter
+from then on. No datagram is lost by the detection.
+
+### Sender
+
+Roughly:
 
 ```go
 // Conn is the part of sockts.TxConn that a Sender uses; tests fake it.
 type Conn interface {
-	Send(b []byte) (key uint32, err error)
+	// Send sends b with key, and returns the key its timestamp will carry:
+	// key itself, or the socket counter's next value when the kernel does
+	// not support explicit keys.
+	Send(b []byte, key uint32) (uint32, error)
+	ExplicitKeys() bool
 	TimestampAvailable(timeout time.Duration) bool
 	ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error)
 	Close() error
@@ -324,24 +365,26 @@ type Event struct {
 	Err error
 }
 
-func NewSender(conn Conn, timeout time.Duration) *Sender
+func NewSender(conn Conn, reopen func() (Conn, error), timeout time.Duration, lg *slog.Logger) *Sender
 func (s *Sender) Run(ctx context.Context, events chan<- Event)
-func (s *Sender) Send(id uint16, b []byte)
+func (s *Sender) Send(id uint16, b []byte) bool
 ```
 
 A `Sender` has two goroutines:
 
-- **owner**: takes each datagram to send, calls `Send`, and records the
-  key the datagram was given against its identifier, before it handles
-  anything else, with a deadline `timeout` after the send. It matches
-  each timestamp from the reader to an identifier and reports an `Event`.
-  When a deadline passes first, it reports the datagram as timed out and
-  forgets its key, so a timestamp that arrives later is dropped like any
-  other whose key it does not know. The table of keys is therefore
-  bounded by the datagrams still within their deadline. A failed `sendto` is
-  reported at once as an `Event` with `Err`, and the owner handles the
-  key offset that a failed `sendto` can cause, as the earlier code did by
-  resyncing its counter.
+- **owner**: takes each datagram to send, calls `Send` with the next key
+  of its own counter, and records the key the datagram will carry against
+  its identifier, before it handles anything else, with a deadline
+  `timeout` after the send. It matches each timestamp from the reader to
+  an identifier by exact key and reports an `Event`; a timestamp whose key
+  it does not know is dropped. When a deadline passes first, it reports
+  the datagram as timed out and forgets its key. A failed `sendto` is
+  reported at once as an `Event` with `Err`. Without explicit keys, a
+  failed send or a timeout also makes the owner reopen the connection:
+  it stops the reader, closes the old `Conn`, reports any datagrams still
+  pending as failed, opens a new `Conn` with `reopen`, and starts a new
+  reader. If `reopen` fails, sends fail until a later send succeeds in
+  reopening.
 - **reader**: loops on `TimestampAvailable` with a short timeout, checking
   its context between calls, and passes each (key, timestamp) from
   `ReadTimestamp` to the owner.
@@ -351,11 +394,11 @@ timestamp that the reader passes on for that key is always matched after
 the key is known. `Send` hands the datagram to the owner without blocking
 (a buffer of 1 suffices, since at most one Sync is outstanding); a full
 buffer is reported as a failed send. `Send` and the timestamp primitives
-use the same fd from different goroutines, which the kernel allows. `Run`
-returns once both goroutines have stopped, and only then closes the
-`Conn`, so the fd is never closed while one of them is using it.
-Stopping waits at most the reader's poll timeout. Every send between the
-goroutines, and to `events`, also selects on the context.
+use the same fd from different goroutines, which the kernel allows. A
+`Conn` is closed only after its reader has stopped, so the fd is never
+closed while in use; `Run` returns once the owner and the reader have
+stopped. Stopping waits at most the reader's poll timeout. Every send
+between the goroutines, and to `events`, also selects on the context.
 
 The timeout belongs here, with the transport that waits for the
 timestamp, because it describes the hardware: how long the NIC or PHY
@@ -391,7 +434,9 @@ of its own. Each I/O component is its own type in its own file in
   - **event receiver**: reads the event socket and delivers each message
     with its RX timestamp.
   - **Sync sender**: a `txts.Sender` on the transmit socket, with the
-    sequenceId as identifier and txTimestampTimeout as its timeout; its
+    sequenceId as identifier and txTimestampTimeout as its timeout, and
+    a function to reopen the socket, which the network-up event carries
+    with the transports; its
     events go to the loop, which passes them to `SyncTimestamp` or
     `SyncFailed`.
   - **general writer**: writes Follow_Up, Delay_Resp and Announce from a
@@ -457,7 +502,8 @@ func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err 
 
 // TxConn sends datagrams and reads their hardware TX timestamps.
 func DialTx(ifname string, dst netip.AddrPort) (*TxConn, error)
-func (c *TxConn) Send(b []byte) (key uint32, err error)
+func (c *TxConn) Send(b []byte, key uint32) (uint32, error)
+func (c *TxConn) ExplicitKeys() bool
 func (c *TxConn) TimestampAvailable(timeout time.Duration) bool
 func (c *TxConn) ReadTimestamp() (ts ptime.Time, key uint32, ok bool, err error)
 
@@ -489,8 +535,10 @@ Three sockets:
 2. **Sync transmit socket**, with `SO_TIMESTAMPING_NEW` (TX hardware, raw
    hardware, `OPT_TSONLY`, `OPT_ID`) and `IP_MULTICAST_IF`,
    `IP_MULTICAST_LOOP` off. This one is a plain file descriptor from
-   `unix.Socket`. `Send` calls `sendto` and returns the key `OPT_ID` gives
-   the packet. `TimestampAvailable` calls `unix.Ppoll` for `POLLERR` with
+   `unix.Socket`. `Send` calls `sendmsg` with `MSG_DONTWAIT` and an
+   `SCM_TS_OPT_ID` control message giving the key, falling back to the
+   socket's counter as described under Keys, and returns the key the
+   timestamp will carry. `TimestampAvailable` calls `unix.Ppoll` for `POLLERR` with
    the given timeout. `ReadTimestamp` calls `recvmsg` with
    `MSG_ERRQUEUE|MSG_DONTWAIT`, skips entries whose
    `ee.Origin != unix.SO_EE_ORIGIN_TIMESTAMPING`, and returns the key from
