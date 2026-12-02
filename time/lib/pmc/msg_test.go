@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 var header string = "\x0d\x12\x00\x3e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x31\x4d\x00\x00\x00\x7f"
@@ -16,13 +16,13 @@ var grandmaster_settings_np string = "\x06\x23\xff\xff\x00\x25\x1c\xa0"
 var msg = header + body + tlv + grandmaster_settings_np
 
 var gsmData = GrandmasterSettings{
-	ClockQuality: ptp.ClockQuality{
+	ClockQuality: ptpmsg.ClockQuality{
 		ClockClass:              0x6,
 		ClockAccuracy:           0x23,
 		OffsetScaledLogVariance: 0xFFFF,
 	},
 	UTCOffset:  37,
-	TimeFlags:  ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | ptp.TimeTraceable,
+	TimeFlags:  ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | ptpmsg.TimeTraceable,
 	TimeSource: 0xA0, // what is this?
 }
 
@@ -185,11 +185,11 @@ func TestMgmtResponses(t *testing.T) {
 	req.DomainNumber = 3
 	req.MinorSdoID = 2
 	req.SequenceID = 42
-	req.SourcePortIdentity = ptp.PortIdentity{ClockIdentity: ptp.ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, PortNumber: testPID}
-	src := ptp.PortIdentity{ClockIdentity: ptp.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}, PortNumber: 1}
+	req.SourcePortIdentity = ptpmsg.PortIdentity{ClockIdentity: ptpmsg.ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, PortNumber: testPID}
+	src := ptpmsg.PortIdentity{ClockIdentity: ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}, PortNumber: 1}
 	prefix := func(length uint16, tlvType TLVType) MgmtMsgPrefix {
 		return MgmtMsgPrefix{
-			Header: ptp.Header{
+			Header: ptpmsg.Header{
 				MajorSdoIDMessageType: 0x1d,
 				Version:               0x12,
 				MessageLength:         length,

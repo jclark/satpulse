@@ -19,7 +19,7 @@ import (
 	"github.com/jclark/satpulse/time/internal/ptpgm"
 	"github.com/jclark/satpulse/time/internal/timemsg"
 	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/phctime"
 )
 
@@ -33,14 +33,14 @@ func TestControllerGrandmasterRetry(t *testing.T) {
 		name     string
 		leap     ptime.LeapSecond
 		ref      ptime.Time
-		initial  ptp.TimeFlags
-		wantLeap ptp.TimeFlags
+		initial  ptpmsg.TimeFlags
+		wantLeap ptpmsg.TimeFlags
 		wantUTC  int16
 	}{
 		{"Unchanged", positive, positive.OffChangeTime.Add(-24 * time.Hour), 0, 0, 37},
-		{"LeapAnnouncement", positive, positive.OffChangeTime.Add(-12*time.Hour - 36*time.Second), 0, ptp.Leap61, 37},
-		{"PositiveLeap", positive, positive.OffChangeTime.Add(-36 * time.Second), ptp.Leap61, 0, 38},
-		{"NegativeLeap", negative, negative.OffChangeTime.Add(-36 * time.Second), ptp.Leap59, 0, 36},
+		{"LeapAnnouncement", positive, positive.OffChangeTime.Add(-12*time.Hour - 36*time.Second), 0, ptpmsg.Leap61, 37},
+		{"PositiveLeap", positive, positive.OffChangeTime.Add(-36 * time.Second), ptpmsg.Leap61, 0, 38},
+		{"NegativeLeap", negative, negative.OffChangeTime.Add(-36 * time.Second), ptpmsg.Leap59, 0, 36},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -166,30 +166,30 @@ func TestControllerGrandmasterClose(t *testing.T) {
 	})
 }
 
-func checkGrandmasterSettings(t *testing.T, got pmc.GrandmasterSettings, utc int16, leap ptp.TimeFlags, inSync bool) {
+func checkGrandmasterSettings(t *testing.T, got pmc.GrandmasterSettings, utc int16, leap ptpmsg.TimeFlags, inSync bool) {
 	t.Helper()
 	want := pmc.GrandmasterSettings{
-		ClockQuality: ptp.ClockQuality{
-			ClockClass:              ptp.ClockClassDegradedA,
-			ClockAccuracy:           ptp.ClockAccuracyUnknown,
-			OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
+		ClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
 		UTCOffset:  utc,
-		TimeFlags:  ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | leap,
-		TimeSource: ptp.TimeSourceGNSS,
+		TimeFlags:  ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | leap,
+		TimeSource: ptpmsg.TimeSourceGNSS,
 	}
 	if inSync {
 		want.ClockQuality = testGrandmasterQuality
-		want.TimeFlags |= ptp.TimeTraceable | ptp.FrequencyTraceable
+		want.TimeFlags |= ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	}
 	if got != want {
 		t.Fatalf("grandmaster settings = %+v, want %+v", got, want)
 	}
 }
 
-var testGrandmasterQuality = ptp.ClockQuality{
-	ClockClass:              ptp.ClockClassSyncPrimaryRef,
-	ClockAccuracy:           ptp.ClockAccuracyWithin100ns,
+var testGrandmasterQuality = ptpmsg.ClockQuality{
+	ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
+	ClockAccuracy:           ptpmsg.ClockAccuracyWithin100ns,
 	OffsetScaledLogVariance: 0x1234,
 }
 
@@ -211,7 +211,7 @@ type grandmasterController struct {
 // retry bookkeeping. The transport uses channels so synctest can control time.
 func newGrandmasterController(t *testing.T, leap ptime.LeapSecond) *grandmasterController {
 	t.Helper()
-	gm, requests := ptpgm.NewGrandmaster(ptpgm.Config{InSyncClockQuality: testGrandmasterQuality})
+	gm, requests := ptpgm.NewUpdater(ptpgm.Config{InSyncClockQuality: testGrandmasterQuality})
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	vclock := clocksim.NewVirtualClock(clocksim.NewRawClock(clocksim.PerfectOsc(), 0), nil, clocksim.PerfectGPS(), 0, 500000, 0, nil)
 	clock := clocksim.NewTestClock(vclock)

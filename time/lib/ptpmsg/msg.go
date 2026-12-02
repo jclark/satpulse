@@ -1,4 +1,4 @@
-package ptp
+package ptpmsg
 
 import (
 	"bytes"
@@ -43,6 +43,7 @@ func (h *Header) MessageType() MessageType {
 	return MessageType(h.MajorSdoIDMessageType & 0x0f)
 }
 
+// SetMessageType sets the messageType in the low nibble of the first octet.
 func (h *Header) SetMessageType(mt MessageType) {
 	h.MajorSdoIDMessageType &^= 0x0f
 	h.MajorSdoIDMessageType |= uint8(mt) & 0x0f
@@ -52,6 +53,7 @@ func (h *Header) MajorSdoID() uint8 {
 	return h.MajorSdoIDMessageType >> 4
 }
 
+// SetMajorSdoID sets the majorSdoId in the high nibble of the first octet.
 func (h *Header) SetMajorSdoID(id uint8) {
 	h.MajorSdoIDMessageType &^= 0xf0
 	h.MajorSdoIDMessageType |= id << 4

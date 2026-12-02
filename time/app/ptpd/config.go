@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/phc"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -19,17 +19,17 @@ import (
 // PTPConfig holds the [ptp] table of satpulse.toml, which satpulsed and
 // satpulseptpd share.
 type PTPConfig struct {
-	ClockAccuracy           int64              `toml:"clockAccuracy"`
-	OffsetScaledLogVariance uint16             `toml:"offsetScaledLogVariance"`
-	AllanDeviation          float64            `toml:"allanDeviation"`
-	DomainNumber            uint8              `toml:"domainNumber"`
-	MajorSdoID              uint8              `toml:"majorSdoId"`
-	MinorSdoID              uint8              `toml:"minorSdoId"`
-	Priority1               *uint8             `toml:"priority1"`
-	Priority2               *uint8             `toml:"priority2"`
-	ClockIdentity           *ptp.ClockIdentity `toml:"clockIdentity"`
-	PTP4L                   *PTP4LConfig       `toml:"ptp4l"`
-	Server                  ServerConfig       `toml:"server"`
+	ClockAccuracy           int64                 `toml:"clockAccuracy"`
+	OffsetScaledLogVariance uint16                `toml:"offsetScaledLogVariance"`
+	AllanDeviation          float64               `toml:"allanDeviation"`
+	DomainNumber            uint8                 `toml:"domainNumber"`
+	MajorSdoID              uint8                 `toml:"majorSdoId"`
+	MinorSdoID              uint8                 `toml:"minorSdoId"`
+	Priority1               *uint8                `toml:"priority1"`
+	Priority2               *uint8                `toml:"priority2"`
+	ClockIdentity           *ptpmsg.ClockIdentity `toml:"clockIdentity"`
+	PTP4L                   *PTP4LConfig          `toml:"ptp4l"`
+	Server                  ServerConfig          `toml:"server"`
 }
 
 type PTP4LConfig struct {
@@ -63,7 +63,7 @@ const (
 func DefaultPTPConfig() PTPConfig {
 	return PTPConfig{
 		ClockAccuracy:           150,
-		OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
+		OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		Server:                  ServerConfig{LogAnnounceInterval: 1},
 	}
 }
@@ -156,20 +156,20 @@ func (c *PTPConfig) NewClient() (*pmc.Client, error) {
 }
 
 // ClockQuality returns the PTP ClockQuality for when the clock is in sync.
-func (c *PTPConfig) ClockQuality() (ptp.ClockQuality, error) {
-	acc := ptp.DurationToClockAccuracy(time.Duration(c.ClockAccuracy) * time.Nanosecond)
+func (c *PTPConfig) ClockQuality() (ptpmsg.ClockQuality, error) {
+	acc := ptpmsg.DurationToClockAccuracy(time.Duration(c.ClockAccuracy) * time.Nanosecond)
 	if acc == 0 {
-		return ptp.ClockQuality{}, fmt.Errorf("ptp.clockAccuracy %d ns: out of range", c.ClockAccuracy)
+		return ptpmsg.ClockQuality{}, fmt.Errorf("ptp.clockAccuracy %d ns: out of range", c.ClockAccuracy)
 	}
 	oslv := c.OffsetScaledLogVariance
 	if c.AllanDeviation != 0 {
-		if c.OffsetScaledLogVariance != ptp.OffsetScaledLogVarianceUnknown {
-			return ptp.ClockQuality{}, fmt.Errorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
+		if c.OffsetScaledLogVariance != ptpmsg.OffsetScaledLogVarianceUnknown {
+			return ptpmsg.ClockQuality{}, fmt.Errorf("ptp: cannot specify both offsetScaledLogVariance and allanDeviation")
 		}
-		oslv = ptp.AdevToOffsetScaledLogVariance(c.AllanDeviation, 1.0)
+		oslv = ptpmsg.AdevToOffsetScaledLogVariance(c.AllanDeviation, 1.0)
 	}
-	return ptp.ClockQuality{
-		ClockClass:              ptp.ClockClassSyncPrimaryRef,
+	return ptpmsg.ClockQuality{
+		ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
 		ClockAccuracy:           acc,
 		OffsetScaledLogVariance: oslv,
 	}, nil
@@ -195,7 +195,7 @@ type ResolvedConfig struct {
 	MinorSdoID             uint8
 	Priority1              uint8
 	Priority2              uint8
-	ClockIdentity          ptp.ClockIdentity
+	ClockIdentity          ptpmsg.ClockIdentity
 	LogSyncInterval        int8
 	LogAnnounceInterval    int8
 	LogMinDelayReqInterval int8
@@ -314,7 +314,7 @@ func (cfg *FileConfig) Resolve(driverFlags phc.DriverFlags, mac []byte) (*Resolv
 	if pc.ClockIdentity != nil && !pc.ClockIdentity.IsZero() {
 		res.ClockIdentity = *pc.ClockIdentity
 	} else {
-		id, err := ptp.ClockIdentityFromMAC(mac)
+		id, err := ptpmsg.ClockIdentityFromMAC(mac)
 		if err != nil {
 			return nil, fmt.Errorf("deriving clockIdentity from interface %s MAC: %w", cfg.Interface, err)
 		}

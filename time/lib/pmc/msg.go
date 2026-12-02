@@ -10,7 +10,7 @@ import (
 	"io"
 	"sync/atomic"
 
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 type MgmtMsg interface {
@@ -33,8 +33,8 @@ func (m *MgmtMsgWithValue[V]) Value() any {
 }
 
 type MgmtMsgPrefix struct {
-	ptp.Header
-	TargetPortIdentity   ptp.PortIdentity
+	ptpmsg.Header
+	TargetPortIdentity   ptpmsg.PortIdentity
 	StartingBoundaryHops uint8
 	BoundaryHops         uint8
 	ActionField          Action
@@ -193,13 +193,13 @@ func initPrefix(p *MgmtMsgPrefix, action Action) {
 	initHeader(&p.Header)
 	// MgmtBody
 	p.ActionField = action
-	p.TargetPortIdentity = ptp.AnyPortIdentity()
+	p.TargetPortIdentity = ptpmsg.AnyPortIdentity()
 	p.TLVType = TLVTypeMgmt
 	// length will be fixed by MarshalBinary
 }
 
-func initHeader(h *ptp.Header) {
-	h.SetMessageType(ptp.MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
+func initHeader(h *ptpmsg.Header) {
+	h.SetMessageType(ptpmsg.MessageTypeMgmt) // We can add transport specific stuff in MgmtClient.PrepareMsg
 	// MessageLength is filled in by MarshalBinary
 	h.Version = 0x12 // PTPv2.1
 	// Using non-zero value for ControlField is a legacy thing
@@ -214,7 +214,7 @@ func NewMgmtErrorStatusMsg(mes MgmtErrorStatus) *MgmtErrorStatusMsg {
 	initHeader(&msg.Header)
 	// MgmtBody
 	msg.ActionField = ActionResponse // or AcknowledgeAction?
-	msg.TargetPortIdentity = ptp.AnyPortIdentity()
+	msg.TargetPortIdentity = ptpmsg.AnyPortIdentity()
 	msg.TLVType = TLVTypeMgmtErrorStatus
 	// LengthField is filled in by MarshalBinary
 	msg.V = mes
@@ -243,7 +243,7 @@ func UnmarshalMgmtPrefix(data []byte) (*MgmtMsgPrefix, MgmtID, error) {
 
 // NewMgmtResponseMsg builds a RESPONSE carrying data in reply to req, sent
 // from sourcePort.
-func NewMgmtResponseMsg[D MgmtData](req *MgmtMsgPrefix, sourcePort ptp.PortIdentity, data D) *MgmtMsgWithValue[MgmtValue[D]] {
+func NewMgmtResponseMsg[D MgmtData](req *MgmtMsgPrefix, sourcePort ptpmsg.PortIdentity, data D) *MgmtMsgWithValue[MgmtValue[D]] {
 	msg := new(MgmtMsgWithValue[MgmtValue[D]])
 	initPrefix(&msg.MgmtMsgPrefix, ActionResponse)
 	initResponsePrefix(&msg.MgmtMsgPrefix, req, sourcePort)
@@ -254,7 +254,7 @@ func NewMgmtResponseMsg[D MgmtData](req *MgmtMsgPrefix, sourcePort ptp.PortIdent
 
 // NewMgmtErrorResponseMsg builds a MANAGEMENT_ERROR_STATUS RESPONSE in reply
 // to req for management ID mid, sent from sourcePort.
-func NewMgmtErrorResponseMsg(req *MgmtMsgPrefix, sourcePort ptp.PortIdentity, errID MgmtErrorID, mid MgmtID) *MgmtErrorStatusMsg {
+func NewMgmtErrorResponseMsg(req *MgmtMsgPrefix, sourcePort ptpmsg.PortIdentity, errID MgmtErrorID, mid MgmtID) *MgmtErrorStatusMsg {
 	msg := NewMgmtErrorStatusMsg(MgmtErrorStatus{MgmtErrorID: errID, MgmtID: mid})
 	initResponsePrefix(&msg.MgmtMsgPrefix, req, sourcePort)
 	return msg
@@ -262,7 +262,7 @@ func NewMgmtErrorResponseMsg(req *MgmtMsgPrefix, sourcePort ptp.PortIdentity, er
 
 // initResponsePrefix sets what pmc.Client.Recv checks: the sequenceId and
 // the targetPortIdentity, which is the requester's sourcePortIdentity.
-func initResponsePrefix(resp, req *MgmtMsgPrefix, sourcePort ptp.PortIdentity) {
+func initResponsePrefix(resp, req *MgmtMsgPrefix, sourcePort ptpmsg.PortIdentity) {
 	resp.SetMajorSdoID(req.MajorSdoID())
 	resp.DomainNumber = req.DomainNumber
 	resp.MinorSdoID = req.MinorSdoID

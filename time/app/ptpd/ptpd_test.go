@@ -19,7 +19,7 @@ import (
 
 	"github.com/jclark/satpulse/gps/ptime"
 	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/phc"
 )
 
@@ -64,7 +64,7 @@ egressLatency = 180
 			MinorSdoID:             2,
 			Priority1:              64,
 			Priority2:              100,
-			ClockIdentity:          ptp.ClockIdentity{0x00, 0x11, 0x22, 0xff, 0xfe, 0x33, 0x44, 0x55},
+			ClockIdentity:          ptpmsg.ClockIdentity{0x00, 0x11, 0x22, 0xff, 0xfe, 0x33, 0x44, 0x55},
 			LogSyncInterval:        -1,
 			LogAnnounceInterval:    0,
 			LogMinDelayReqInterval: -1,
@@ -112,7 +112,7 @@ egressLatency = 180
 				PTPMinorVersionReason: "default",
 				Priority1:             128,
 				Priority2:             128,
-				ClockIdentity:         ptp.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
+				ClockIdentity:         ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
 				LogAnnounceInterval:   1,
 				SyncInterval:          time.Second,
 				AnnounceInterval:      2 * time.Second,
@@ -130,7 +130,7 @@ egressLatency = 180
 				PTPMinorVersionReason: "default",
 				Priority1:             128,
 				Priority2:             128,
-				ClockIdentity:         ptp.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
+				ClockIdentity:         ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
 				LogAnnounceInterval:   1,
 				SyncInterval:          time.Second,
 				AnnounceInterval:      2 * time.Second,
@@ -173,9 +173,9 @@ egressLatency = 180
 }
 
 var (
-	testClockID   = ptp.ClockIdentity{0x01, 0x02, 0x03, 0xff, 0xfe, 0x04, 0x05, 0x06}
-	testPort      = ptp.PortIdentity{ClockIdentity: testClockID, PortNumber: 1}
-	testClientID  = ptp.PortIdentity{ClockIdentity: ptp.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}, PortNumber: 3}
+	testClockID   = ptpmsg.ClockIdentity{0x01, 0x02, 0x03, 0xff, 0xfe, 0x04, 0x05, 0x06}
+	testPort      = ptpmsg.PortIdentity{ClockIdentity: testClockID, PortNumber: 1}
+	testClientID  = ptpmsg.PortIdentity{ClockIdentity: ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}, PortNumber: 3}
 	testEpochTime = ptime.Time(1796100000 * 1_000_000_000)
 )
 
@@ -199,8 +199,8 @@ func testServer(minor uint8) *Server {
 }
 
 func TestBuildDelayResp(t *testing.T) {
-	var req ptp.DelayReqMsg
-	req.Init(ptp.MessageTypeDelayReq, 1, ptp.DelayReqLength)
+	var req ptpmsg.DelayReqMsg
+	req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
 	req.SetMajorSdoID(1)
 	req.DomainNumber = 2
 	req.CorrectionField = 0x12340000
@@ -208,9 +208,9 @@ func TestBuildDelayResp(t *testing.T) {
 	req.SourcePortIdentity = testClientID
 	tests := []struct {
 		minor  uint8
-		expect ptp.DelayRespMsg
+		expect ptpmsg.DelayRespMsg
 	}{
-		{0, delayResp(0x02, ptp.ControlDelayResp)},
+		{0, delayResp(0x02, ptpmsg.ControlDelayResp)},
 		{1, delayResp(0x12, 0)},
 	}
 	for _, tc := range tests {
@@ -218,7 +218,7 @@ func TestBuildDelayResp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got ptp.DelayRespMsg
+		var got ptpmsg.DelayRespMsg
 		if err := got.UnmarshalBinary(data); err != nil {
 			t.Fatal(err)
 		}
@@ -228,12 +228,12 @@ func TestBuildDelayResp(t *testing.T) {
 	}
 }
 
-func delayResp(version uint8, ctrl ptp.Control) ptp.DelayRespMsg {
-	return ptp.DelayRespMsg{
-		Header: ptp.Header{
+func delayResp(version uint8, ctrl ptpmsg.Control) ptpmsg.DelayRespMsg {
+	return ptpmsg.DelayRespMsg{
+		Header: ptpmsg.Header{
 			MajorSdoIDMessageType: 0x19,
 			Version:               version,
-			MessageLength:         ptp.DelayRespLength,
+			MessageLength:         ptpmsg.DelayRespLength,
 			DomainNumber:          2,
 			CorrectionField:       0x12340000,
 			SourcePortIdentity:    testPort,
@@ -241,7 +241,7 @@ func delayResp(version uint8, ctrl ptp.Control) ptp.DelayRespMsg {
 			ControlField:          ctrl,
 			LogMessageInterval:    0xff,
 		},
-		ReceiveTimestamp:       ptp.TimestampFromTime(testEpochTime + 500), // less ingressLatency
+		ReceiveTimestamp:       ptpmsg.TimestampFromTime(testEpochTime + 500), // less ingressLatency
 		RequestingPortIdentity: testClientID,
 	}
 }
@@ -252,32 +252,32 @@ func TestBuildAnnounce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got ptp.AnnounceMsg
+	var got ptpmsg.AnnounceMsg
 	if err := got.UnmarshalBinary(data); err != nil {
 		t.Fatal(err)
 	}
-	expect := ptp.AnnounceMsg{
-		Header: ptp.Header{
+	expect := ptpmsg.AnnounceMsg{
+		Header: ptpmsg.Header{
 			MajorSdoIDMessageType: 0x1b,
 			Version:               0x02,
-			MessageLength:         ptp.AnnounceLength,
+			MessageLength:         ptpmsg.AnnounceLength,
 			DomainNumber:          2,
-			FlagField:             uint16(ptp.CurrentUTCOffsetValid | ptp.PTPTimescale),
+			FlagField:             uint16(ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale),
 			SourcePortIdentity:    testPort,
 			SequenceID:            5,
-			ControlField:          ptp.ControlOther,
+			ControlField:          ptpmsg.ControlOther,
 			LogMessageInterval:    1,
 		},
 		CurrentUTCOffset:     37,
 		GrandmasterPriority1: 64,
-		GrandmasterClockQuality: ptp.ClockQuality{
-			ClockClass:              ptp.ClockClassDegradedA,
-			ClockAccuracy:           ptp.ClockAccuracyUnknown,
-			OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
+		GrandmasterClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
 		GrandmasterPriority2: 128,
 		GrandmasterIdentity:  testClockID,
-		TimeSource:           ptp.TimeSourceInternalOscillator,
+		TimeSource:           ptpmsg.TimeSourceInternalOscillator,
 	}
 	if !reflect.DeepEqual(got, expect) {
 		t.Errorf("got  %+v\nwant %+v", got, expect)
@@ -306,18 +306,18 @@ func TestHandleMgmt(t *testing.T) {
 	srv := testServer(1)
 	initial := InitialGrandmasterSettings()
 	set := pmc.GrandmasterSettings{
-		ClockQuality: ptp.ClockQuality{
-			ClockClass:              ptp.ClockClassSyncPrimaryRef,
-			ClockAccuracy:           ptp.ClockAccuracyWithin100ns,
+		ClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
+			ClockAccuracy:           ptpmsg.ClockAccuracyWithin100ns,
 			OffsetScaledLogVariance: 0x4e5d,
 		},
 		UTCOffset:  35,
-		TimeFlags:  ptp.PTPTimescale | ptp.TimeTraceable | ptp.FrequencyTraceable | ptp.Leap61,
-		TimeSource: ptp.TimeSourceGNSS,
+		TimeFlags:  ptpmsg.PTPTimescale | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable | ptpmsg.Leap61,
+		TimeSource: ptpmsg.TimeSourceGNSS,
 	}
 	stored := set
 	stored.UTCOffset = 37
-	stored.TimeFlags = ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | ptp.TimeTraceable | ptp.FrequencyTraceable
+	stored.TimeFlags = ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	getGSM := pmc.NewMgmtGetMsg(pmc.MIDGrandmasterSettings)
 	tests := []struct {
 		name   string
@@ -478,7 +478,7 @@ func (*fakeGeneralTx) Close() error { return nil }
 
 // sentMsg summarizes a message sent on the general socket.
 type sentMsg struct {
-	Type ptp.MessageType
+	Type ptpmsg.MessageType
 	Seq  uint16
 	TS   ptime.Time // preciseOriginTimestamp or receiveTimestamp
 }
@@ -494,8 +494,8 @@ func TestServerRun(t *testing.T) {
 			defer close(done)
 			srv.RunNet(ctx, rx, &fakeSyncTx{failOn: 2}, gen)
 		}()
-		var req ptp.DelayReqMsg
-		req.Init(ptp.MessageTypeDelayReq, 1, ptp.DelayReqLength)
+		var req ptpmsg.DelayReqMsg
+		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
 		req.SetMajorSdoID(1)
 		req.DomainNumber = 2
 		req.SequenceID = 11
@@ -511,18 +511,18 @@ func TestServerRun(t *testing.T) {
 		<-done
 		var got []sentMsg
 		for _, b := range gen.sent {
-			var h ptp.Header
+			var h ptpmsg.Header
 			if err := binary.Read(strings.NewReader(string(b)), binary.BigEndian, &h); err != nil {
 				t.Fatal(err)
 			}
 			m := sentMsg{Type: h.MessageType(), Seq: h.SequenceID}
 			switch m.Type {
-			case ptp.MessageTypeFollowUp:
-				var fu ptp.FollowUpMsg
+			case ptpmsg.MessageTypeFollowUp:
+				var fu ptpmsg.FollowUpMsg
 				_ = fu.UnmarshalBinary(b)
 				m.TS = fu.PreciseOriginTimestamp.Time()
-			case ptp.MessageTypeDelayResp:
-				var dr ptp.DelayRespMsg
+			case ptpmsg.MessageTypeDelayResp:
+				var dr ptpmsg.DelayRespMsg
 				_ = dr.UnmarshalBinary(b)
 				m.TS = dr.ReceiveTimestamp.Time()
 			}
@@ -535,11 +535,11 @@ func TestServerRun(t *testing.T) {
 		// Follow_Up. Announces at 0 and 2 s. The Delay_Req in another domain
 		// gets no Delay_Resp.
 		expect := []sentMsg{
-			{ptp.MessageTypeFollowUp, 0, testEpochTime.Add(time.Second + 250)},
-			{ptp.MessageTypeFollowUp, 2, testEpochTime.Add(3*time.Second + 250)},
-			{ptp.MessageTypeDelayResp, 11, testEpochTime + 500},
-			{ptp.MessageTypeAnnounce, 0, 0},
-			{ptp.MessageTypeAnnounce, 1, 0},
+			{ptpmsg.MessageTypeFollowUp, 0, testEpochTime.Add(time.Second + 250)},
+			{ptpmsg.MessageTypeFollowUp, 2, testEpochTime.Add(3*time.Second + 250)},
+			{ptpmsg.MessageTypeDelayResp, 11, testEpochTime + 500},
+			{ptpmsg.MessageTypeAnnounce, 0, 0},
+			{ptpmsg.MessageTypeAnnounce, 1, 0},
 		}
 		if !reflect.DeepEqual(got, expect) {
 			t.Errorf("got  %+v\nwant %+v", got, expect)
@@ -561,7 +561,7 @@ func TestServerRun(t *testing.T) {
 		<-done2
 		var got2 []sentMsg
 		for _, b := range gen2.sent {
-			var h ptp.Header
+			var h ptpmsg.Header
 			if err := binary.Read(strings.NewReader(string(b)), binary.BigEndian, &h); err != nil {
 				t.Fatal(err)
 			}
@@ -571,8 +571,8 @@ func TestServerRun(t *testing.T) {
 			return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Seq, b.Seq))
 		})
 		expect2 := []sentMsg{
-			{ptp.MessageTypeFollowUp, 3, 0},
-			{ptp.MessageTypeAnnounce, 2, 0},
+			{ptpmsg.MessageTypeFollowUp, 3, 0},
+			{ptpmsg.MessageTypeAnnounce, 2, 0},
 		}
 		if !reflect.DeepEqual(got2, expect2) {
 			t.Errorf("after restart:\ngot  %+v\nwant %+v", got2, expect2)

@@ -252,9 +252,9 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 These packages are reusable libraries for time synchronization. They are in the library layer.
 
-`time/lib/ptp` defines IEEE 1588 data types, header, and message structs (`Sync`, `Delay_Req`, `Follow_Up`, `Delay_Resp`, `Announce`).
+`time/lib/ptpmsg` defines IEEE 1588 data types, header, and message structs (`Sync`, `Delay_Req`, `Follow_Up`, `Delay_Resp`, `Announce`).
 
-`time/lib/pmc` implements PTP management message marshaling/unmarshaling and a management client. It uses `time/lib/ptp` for the data types and header shared with other PTP messages.
+`time/lib/pmc` implements PTP management message marshaling/unmarshaling and a management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
 
 `time/lib/sockts` wraps Linux hardware packet timestamping (`SIOCSHWTSTAMP`, `SO_TIMESTAMPING_NEW`, `MSG_ERRQUEUE`) for UDP multicast sockets, returning raw hardware timestamps as `ptime.Time`.
 

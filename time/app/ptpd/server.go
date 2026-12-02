@@ -13,7 +13,7 @@ import (
 
 	"github.com/jclark/satpulse/gps/ptime"
 	"github.com/jclark/satpulse/time/lib/pmc"
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 const (
@@ -54,14 +54,14 @@ type Server struct {
 // sends its first GRANDMASTER_SETTINGS_NP update.
 func InitialGrandmasterSettings() pmc.GrandmasterSettings {
 	return pmc.GrandmasterSettings{
-		ClockQuality: ptp.ClockQuality{
-			ClockClass:              ptp.ClockClassDegradedA,
-			ClockAccuracy:           ptp.ClockAccuracyUnknown,
-			OffsetScaledLogVariance: ptp.OffsetScaledLogVarianceUnknown,
+		ClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
 		UTCOffset:  fixedUTCOffset,
-		TimeFlags:  ptp.CurrentUTCOffsetValid | ptp.PTPTimescale,
-		TimeSource: ptp.TimeSourceInternalOscillator,
+		TimeFlags:  ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale,
+		TimeSource: ptpmsg.TimeSourceInternalOscillator,
 	}
 }
 
@@ -76,8 +76,8 @@ func NewServer(cfg ResolvedConfig, lg *slog.Logger) *Server {
 	return s
 }
 
-func (s *Server) sourcePort() ptp.PortIdentity {
-	return ptp.PortIdentity{
+func (s *Server) sourcePort() ptpmsg.PortIdentity {
+	return ptpmsg.PortIdentity{
 		ClockIdentity: s.cfg.ClockIdentity,
 		PortNumber:    portNumber,
 	}
@@ -92,12 +92,12 @@ func (s *Server) GrandmasterSettings() pmc.GrandmasterSettings {
 // leap flags so GET and Announce always agree.
 func sanitizeGrandmasterSettings(gs pmc.GrandmasterSettings) pmc.GrandmasterSettings {
 	gs.UTCOffset = fixedUTCOffset
-	gs.TimeFlags &^= ptp.Leap59 | ptp.Leap61
-	gs.TimeFlags |= ptp.CurrentUTCOffsetValid
+	gs.TimeFlags &^= ptpmsg.Leap59 | ptpmsg.Leap61
+	gs.TimeFlags |= ptpmsg.CurrentUTCOffsetValid
 	return gs
 }
 
-func (s *Server) initHeader(h *ptp.Header, mt ptp.MessageType, length uint16) {
+func (s *Server) initHeader(h *ptpmsg.Header, mt ptpmsg.MessageType, length uint16) {
 	h.Init(mt, s.cfg.PTPMinorVersion, length)
 	h.SetMajorSdoID(s.cfg.MajorSdoID)
 	h.DomainNumber = s.cfg.DomainNumber
@@ -106,38 +106,38 @@ func (s *Server) initHeader(h *ptp.Header, mt ptp.MessageType, length uint16) {
 }
 
 func (s *Server) buildSync(seq uint16) ([]byte, error) {
-	var m ptp.SyncMsg
-	s.initHeader(&m.Header, ptp.MessageTypeSync, ptp.SyncLength)
-	m.FlagField = ptp.FlagTwoStep
+	var m ptpmsg.SyncMsg
+	s.initHeader(&m.Header, ptpmsg.MessageTypeSync, ptpmsg.SyncLength)
+	m.FlagField = ptpmsg.FlagTwoStep
 	m.SequenceID = seq
 	m.SetLogMessageInterval(s.cfg.LogSyncInterval)
 	return m.MarshalBinary()
 }
 
 func (s *Server) buildFollowUp(seq uint16, txTS ptime.Time) ([]byte, error) {
-	var m ptp.FollowUpMsg
-	s.initHeader(&m.Header, ptp.MessageTypeFollowUp, ptp.FollowUpLength)
+	var m ptpmsg.FollowUpMsg
+	s.initHeader(&m.Header, ptpmsg.MessageTypeFollowUp, ptpmsg.FollowUpLength)
 	m.SequenceID = seq
 	m.SetLogMessageInterval(s.cfg.LogSyncInterval)
-	m.PreciseOriginTimestamp = ptp.TimestampFromTime(txTS.Add(s.cfg.EgressLatency))
+	m.PreciseOriginTimestamp = ptpmsg.TimestampFromTime(txTS.Add(s.cfg.EgressLatency))
 	return m.MarshalBinary()
 }
 
-func (s *Server) buildDelayResp(req *ptp.DelayReqMsg, rxTS ptime.Time) ([]byte, error) {
-	var m ptp.DelayRespMsg
-	s.initHeader(&m.Header, ptp.MessageTypeDelayResp, ptp.DelayRespLength)
+func (s *Server) buildDelayResp(req *ptpmsg.DelayReqMsg, rxTS ptime.Time) ([]byte, error) {
+	var m ptpmsg.DelayRespMsg
+	s.initHeader(&m.Header, ptpmsg.MessageTypeDelayResp, ptpmsg.DelayRespLength)
 	m.DomainNumber = req.DomainNumber
 	m.CorrectionField = req.CorrectionField
 	m.SequenceID = req.SequenceID
 	m.SetLogMessageInterval(s.cfg.LogMinDelayReqInterval)
-	m.ReceiveTimestamp = ptp.TimestampFromTime(rxTS.Add(-s.cfg.IngressLatency))
+	m.ReceiveTimestamp = ptpmsg.TimestampFromTime(rxTS.Add(-s.cfg.IngressLatency))
 	m.RequestingPortIdentity = req.SourcePortIdentity
 	return m.MarshalBinary()
 }
 
 func (s *Server) buildAnnounce(seq uint16, gs pmc.GrandmasterSettings) ([]byte, error) {
-	var m ptp.AnnounceMsg
-	s.initHeader(&m.Header, ptp.MessageTypeAnnounce, ptp.AnnounceLength)
+	var m ptpmsg.AnnounceMsg
+	s.initHeader(&m.Header, ptpmsg.MessageTypeAnnounce, ptpmsg.AnnounceLength)
 	m.SetTimeFlags(gs.TimeFlags)
 	m.SequenceID = seq
 	m.SetLogMessageInterval(s.cfg.LogAnnounceInterval)
@@ -151,7 +151,7 @@ func (s *Server) buildAnnounce(seq uint16, gs pmc.GrandmasterSettings) ([]byte, 
 	return m.MarshalBinary()
 }
 
-func (s *Server) matchDomain(h *ptp.Header) bool {
+func (s *Server) matchDomain(h *ptpmsg.Header) bool {
 	return h.DomainNumber == s.cfg.DomainNumber &&
 		h.MajorSdoID() == s.cfg.MajorSdoID &&
 		h.MinorSdoID == s.cfg.MinorSdoID
@@ -223,7 +223,7 @@ func (s *Server) runReceiver(ctx context.Context, rx EventRx, gen GeneralTx) {
 			rxErrLog.warn(s.lg, "error receiving PTP event message", err)
 			continue
 		}
-		req, err := ptp.UnmarshalDelayReq(buf[:n])
+		req, err := ptpmsg.UnmarshalDelayReq(buf[:n])
 		if err != nil {
 			// Ignore non-Delay_Req traffic (e.g. other PTP messages on port 319).
 			continue

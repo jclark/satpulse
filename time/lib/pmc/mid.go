@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jclark/satpulse/time/lib/ptp"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 const (
@@ -100,9 +100,9 @@ type DefaultDS struct {
 	_             uint8
 	NumberPorts   uint16
 	Priority1     uint8
-	ClockQuality  ptp.ClockQuality
+	ClockQuality  ptpmsg.ClockQuality
 	Priority2     uint8
-	ClockIdentity ptp.ClockIdentity
+	ClockIdentity ptpmsg.ClockIdentity
 	DomainNumber  uint8
 	_             uint8
 }
@@ -128,8 +128,8 @@ func (ds DefaultDS) SlaveOnly() bool {
 
 type CurrentDS struct {
 	StepsRemoved     uint16
-	OffsetFromMaster ptp.TimeInterval
-	MeanPathDelay    ptp.TimeInterval
+	OffsetFromMaster ptpmsg.TimeInterval
+	MeanPathDelay    ptpmsg.TimeInterval
 }
 
 func (CurrentDS) MgmtID() MgmtID {
@@ -137,15 +137,15 @@ func (CurrentDS) MgmtID() MgmtID {
 }
 
 type ParentDS struct {
-	ParentPortIdentity                    ptp.PortIdentity
+	ParentPortIdentity                    ptpmsg.PortIdentity
 	ParentStats                           bool
 	_                                     uint8
 	ObservedParentOffsetScaledLogVariance uint16
 	ObservedParentClockPhaseChangeRate    int32
 	GrandmasterPriority1                  uint8
-	GrandmasterClockQuality               ptp.ClockQuality
+	GrandmasterClockQuality               ptpmsg.ClockQuality
 	GrandmasterPriority2                  uint8
-	GrandmasterIdentity                   ptp.ClockIdentity
+	GrandmasterIdentity                   ptpmsg.ClockIdentity
 }
 
 func (ParentDS) MgmtID() MgmtID {
@@ -176,10 +176,10 @@ func (TimePropertiesDS) MgmtID() MgmtID {
 type GrandmasterSettingsMsg = MgmtMsgWithValue[MgmtValue[GrandmasterSettings]]
 
 type GrandmasterSettings struct {
-	ClockQuality ptp.ClockQuality
+	ClockQuality ptpmsg.ClockQuality
 	UTCOffset    int16
-	TimeFlags    ptp.TimeFlags
-	TimeSource   ptp.TimeSource
+	TimeFlags    ptpmsg.TimeFlags
+	TimeSource   ptpmsg.TimeSource
 }
 
 func (GrandmasterSettings) MgmtID() MgmtID {
@@ -194,7 +194,7 @@ type UTCPropertiesMsg = MgmtMsgWithValue[MgmtValue[UTCProperties]]
 
 type UTCProperties struct {
 	CurrentUTCOffset int16
-	TimeFlags        ptp.TimeFlags // Only Leap59, Leap61 and CurrentUTCOffsetValid are valid here
+	TimeFlags        ptpmsg.TimeFlags // Only Leap59, Leap61 and CurrentUTCOffsetValid are valid here
 	_                uint8
 }
 

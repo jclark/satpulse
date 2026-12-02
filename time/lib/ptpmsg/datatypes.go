@@ -1,7 +1,6 @@
-package ptp
+package ptpmsg
 
-// This file provides some data types.
-// These are defined in Section 5.3 of the standard.
+// This file provides some data types defined in the standard.
 
 import (
 	"encoding/hex"
@@ -343,10 +342,12 @@ const (
 	TimeSourceReserved           TimeSource = 0xFF
 )
 
+// String returns the TimeSource as a hex value.
 func (s TimeSource) String() string {
 	return fmt.Sprintf("0x%02X", uint8(s))
 }
 
+// Description returns a human-readable name for the TimeSource.
 func (s TimeSource) Description() string {
 	switch s {
 	case TimeSourceAtomicClock:
