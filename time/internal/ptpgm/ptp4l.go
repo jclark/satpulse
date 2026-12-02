@@ -14,11 +14,11 @@ import (
 // Time to send and receive a PTP management message to/from ptp4l.
 const ptp4lTimeout = time.Second / 10
 
-// PTP4LWorker processes GrandmasterUpdateRequests and sends them to ptp4l.
+// PTP4LWorker processes UpdateRequests and sends them to ptp4l.
 // It should be run in a goroutine.
 // It returns when reqCh is closed.
 // The updating goroutine must wait for a response to each request before sending another request.
-func PTP4LWorker(client *pmc.Client, reqCh <-chan GrandmasterUpdateRequest, lg *slog.Logger) {
+func PTP4LWorker(client *pmc.Client, reqCh <-chan UpdateRequest, lg *slog.Logger) {
 	// This doesn't take a context because a request is sent after the context is canceled,
 	// to set ptp4l to a non-synced state. 
 	lg.Debug("the PTP management goroutine has started")
@@ -62,7 +62,7 @@ func PTP4LWorker(client *pmc.Client, reqCh <-chan GrandmasterUpdateRequest, lg *
 	lg.Debug("the PTP4L worker is about to exit")
 }
 
-func sendRecv(client *pmc.Client, props GrandmasterProps) error {
+func sendRecv(client *pmc.Client, props Props) error {
 	msg := pmc.NewMgmtSetMsg(props.Settings())
 	seqid, err := client.Send(msg)
 	if err != nil {

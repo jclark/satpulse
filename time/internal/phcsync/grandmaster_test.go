@@ -211,7 +211,7 @@ type grandmasterController struct {
 // retry bookkeeping. The transport uses channels so synctest can control time.
 func newGrandmasterController(t *testing.T, leap ptime.LeapSecond) *grandmasterController {
 	t.Helper()
-	gm, requests := ptpgm.NewGrandmaster(ptpgm.Config{InSyncClockQuality: testGrandmasterQuality})
+	gm, requests := ptpgm.NewUpdater(ptpgm.Config{InSyncClockQuality: testGrandmasterQuality})
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	vclock := clocksim.NewVirtualClock(clocksim.NewRawClock(clocksim.PerfectOsc(), 0), nil, clocksim.PerfectGPS(), 0, 500000, 0, nil)
 	clock := clocksim.NewTestClock(vclock)
