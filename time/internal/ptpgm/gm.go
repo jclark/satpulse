@@ -169,7 +169,7 @@ func (gm *Grandmaster) handleResponse() {
 // keeping the target's leap second state.
 func (gm *Grandmaster) SetClockSync(syncState SyncState) {
 	gm.target.SetClock(gm.clockQuality(syncState))
-	gm.target.TimeFlags = ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | pmcLeapFlags(gm.target.LeapTonight)
+	gm.target.TimeFlags = ptp.CurrentUTCOffsetValid | ptp.PTPTimescale | leapFlags(gm.target.LeapTonight)
 	if syncState == InSync {
 		gm.target.TimeFlags |= ptp.TimeTraceable | ptp.FrequencyTraceable
 	}
@@ -201,7 +201,7 @@ func (props *GrandmasterProps) Settings() pmc.GrandmasterSettings {
 	}
 }
 
-func pmcLeapFlags(leapTonight ptime.LeapSecondKind) ptp.TimeFlags {
+func leapFlags(leapTonight ptime.LeapSecondKind) ptp.TimeFlags {
 	switch leapTonight {
 	case ptime.LeapSecondPositive:
 		return ptp.Leap61

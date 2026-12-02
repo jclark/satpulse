@@ -1,7 +1,6 @@
 package ptp
 
-// This file provides some data types.
-// These are defined in Section 5.3 of the standard.
+// This file provides some data types defined in the standard.
 
 import (
 	"fmt"
@@ -222,7 +221,7 @@ func AdevToOffsetScaledLogVariance(adev, tau float64) uint16 {
 	return uint16(offsetScaled)
 }
 
-// Same as high bits of FlagField in the header
+// Same as low byte (second octet) of FlagField in the header
 type TimeFlags uint8
 
 const (
@@ -250,10 +249,12 @@ const (
 	TimeSourceReserved           TimeSource = 0xFF
 )
 
+// String returns the TimeSource as a hex value.
 func (s TimeSource) String() string {
 	return fmt.Sprintf("0x%02X", uint8(s))
 }
 
+// Description returns a human-readable name for the TimeSource.
 func (s TimeSource) Description() string {
 	switch s {
 	case TimeSourceAtomicClock:
