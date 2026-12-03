@@ -610,7 +610,7 @@ func DialMulticast(ifname string, localPort int, dst netip.AddrPort) (*net.UDPCo
 
 `satpulsetool ptp` also needs to read an interface's current timestamping
 configuration (`SIOCGHWTSTAMP`) and its capabilities
-(`ETHTOOL_GET_TS_INFO`), and a socket for receiving general messages.
+(`ETHTOOL_GET_TS_INFO`).
 
 `TimestampAvailable` polls the error queue, like `phc.ExttsAvailable`.
 `ReadTimestamp` reads one error queue entry without blocking, like
@@ -770,12 +770,12 @@ BCM54210 PHY. Two new `DriverFlags` bits record what the PTP server needs
 to know, set in `cm4Flags` (inserted before `DriverEdges` in
 `time/phc/types.go` so the `iota` bitmask stays contiguous):
 
-- a flag that the packet timestamper does not timestamp PTPv2.1
-- a flag that TX timestamps are slow (read over MDIO)
+- `DriverPTPv21Broken`: packet timestamping is broken for PTPv2.1
+- `DriverSlowTxTS`: TX timestamps are slow (read over MDIO)
 
 With them, when the option is not set in the config:
 
-- `ptpMinorVersion` is 0 if the no-PTPv2.1 flag is set, otherwise 1.
+- `ptpMinorVersion` is 0 if `DriverPTPv21Broken` is set, otherwise 1.
 - `txTimestampTimeout` is 0.1 s (100 ms) if the slow-TX-timestamp flag is
   set (the value the PHC setup page gives for the CM4/CM5), otherwise 0.01 s
   (10 ms, ptp4l 4.x's default; 3.1.1's is 1 ms).
@@ -814,33 +814,66 @@ config error.
 
 ## `satpulsetool ptp`
 
-A PTP troubleshooting tool, in `time/app/ptpcmd`, as `sdp` is for PHCs.
-It exercises `sockts`, `txts` and the `ptpmsg` messages on real NICs, and
-can ship before the server. It handles PTP over UDP/IPv4: it sees multicast
-PTP messages, and unicast messages addressed to this host, but not unicast
-between other hosts, PTP over Ethernet or PTP over IPv6. Its sockets set
-`SO_REUSEADDR`, so it can run alongside ptp4l or the server.
+A tool, in `time/app/ptpcmd`, for checking that packet hardware
+timestamping works on a NIC, as `sdp` is for PHC pins. Its first purpose
+is to exercise `sockts` and `txts` on real NICs before the server exists;
+it can be extended later. It handles PTP over UDP/IPv4: it sees multicast
+PTP messages, and unicast messages addressed to this host, but not
+unicast between other hosts, PTP over Ethernet or PTP over IPv6.
 
-- **Check mode** (`satpulsetool ptp -i eth0`): reports whether the
-  interface can serve PTP and with what settings: its timestamping
-  capabilities (`ETHTOOL_GET_TS_INFO`), the driver flags (no PTPv2.1, slow
-  TX timestamps), and whether the kernel supports explicit TX timestamp
-  keys, and the interface's current timestamping configuration
-  (`SIOCGHWTSTAMP`). By default it only reads: it sends nothing and changes
-  nothing. With an explicit option, it also sends a short burst of test
-  Syncs, in domain 0 (which some switches require) from a made-up
-  clockIdentity with no Announce, so that no PTP instance acts on them, and
-  reports the TX timestamp latency (minimum, median, maximum), any
-  timestamps that did not arrive, and a suggested `txTimestampTimeout`. It
-  leaves the timestamping configuration as it found it, so as not to
-  disturb ptp4l or the server.
-- **Listen mode** (`satpulsetool ptp -i eth0 --listen`): writes one JSONL
-  record per PTP message received on ports 319 and 320: the time read, the
-  hardware RX timestamp where there is one, the source address and port,
-  and the decoded fields. It decodes Management messages with
-  `time/lib/pmc`. A message that cannot be decoded carries its raw bytes.
-  It shows, for example, whether a server is visible and what it
-  advertises, from a client machine.
+```
+satpulsetool ptp [-h|--help] [-l|--listen] [--hwtstamp] [-s|--sync]
+    [--ptp-minor-version 0|1] [-t|--timeout seconds] [-j|--jsonl]
+    interface
+```
+
+The interface is a required positional argument. There are three modes,
+selected by `-l` and `-s`, which exclude each other. Its tests are of two
+kinds. Those that change nothing on the interface can run alongside the
+server or ptp4l: describing the interface, and listening. Those that set
+up the interface's hardware timestamping need the interface to
+themselves: sending, and listening with `--hwtstamp`. These enable it as
+the server does (`EnableHW` with HWTSTAMP_FILTER_PTP_V2_EVENT then
+HWTSTAMP_FILTER_PTP_V2_L4_EVENT, and HWTSTAMP_TX_ON) and leave it
+enabled, since the server and ptp4l set their own configuration when they
+start.
+
+- **Describe** (no mode option): shows the interface's PHC, its
+  timestamping capabilities, the tx_types and receive filters it supports
+  (`ETHTOOL_GET_TS_INFO`), its current tx_type and receive filter
+  (`SIOCGHWTSTAMP`). It changes nothing and needs no privileges.
+- **Listen** (`-l`): shows each PTP message received on ports 319 and 320,
+  with the time it was read, its hardware RX timestamp if it has one, its
+  source address and port, and the header fields that identify it
+  (messageType, version, domainNumber, sdoId, sourcePortIdentity,
+  sequenceId). Its sockets set `SO_REUSEADDR`, so it can run alongside
+  ptp4l or the server. Without `--hwtstamp` it changes nothing, so
+  messages carry RX timestamps only if something else has enabled
+  timestamping; with `--hwtstamp` it enables it first. Run on one machine
+  while another runs `-s`, it tests RX timestamping with no server or
+  ptp4l involved.
+- **Sync** (`-s`): enables hardware timestamping and sends test Syncs, one
+  every 1/8 s, each after the previous one's TX timestamp has arrived or
+  timed out. They are in domain 0 (which some switches require), from a
+  made-up clockIdentity (the interface's MAC followed by 0x54 0x53, "TS"),
+  with no Announce, so that no PTP instance acts on them. The Syncs
+  alternate between PTPv2.0 and PTPv2.1, unless `--ptp-minor-version`
+  selects one, so that it finds out by experiment whether the hardware
+  timestamps PTPv2.1, rather than relying on the driver flags, which know
+  only the hardware already checked. For each Sync it shows the TX
+  timestamp and how long it took to arrive, or that it did not arrive
+  within 1 s; at the end it shows, for each version, how many arrived,
+  the minimum, median and maximum time taken, and whether the kernel took
+  explicit TX timestamp keys.
+
+`-t` gives how long listen and sync modes run (default 10 s; 0 means until
+interrupted). `-j` writes JSON Lines in every mode. As with `pps`, the exit
+status is 2 if listen mode received no message or sync mode got no TX
+timestamp.
+
+Showing the driver flags, the suggested `txTimestampTimeout`, and
+decoding the message bodies (with `time/lib/pmc` for Management) can come
+later.
 
 ## Server status reporting
 
