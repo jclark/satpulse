@@ -606,6 +606,8 @@ server settings, in `[ptp.server]`):
 | `[ptp.server]` | `txTimestampTimeout` | hardware-dependent | seconds (`float64`); see below |
 | `[ptp.server]` | `ingressLatency` | 0 | nanoseconds (`int64`, `timestampCorrectionPortDS`) |
 | `[ptp.server]` | `egressLatency` | 0 | nanoseconds (`int64`, `timestampCorrectionPortDS`) |
+| `[ptp.server]` | `initialListen` | false | wait in LISTENING before first becoming master (1588-2019 9.2.6.12); not again when carrier returns |
+| `[ptp.server]` | `announceReceiptTimeout` | 3 | `portDS`; 2 to 255 |
 | `[log]` | `verbose` | false | existing |
 
 The other numeric defaults are the same in ptp4l 3.1.1 and 4.4. There is

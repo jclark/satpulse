@@ -501,6 +501,16 @@
               "default": 0,
               "minimum": -10000000,
               "maximum": 10000000
+            },
+            "initialListen": {
+              "type": "boolean",
+              "default": false
+            },
+            "announceReceiptTimeout": {
+              "type": "integer",
+              "default": 3,
+              "minimum": 2,
+              "maximum": 255
             }
           }
         }

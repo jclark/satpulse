@@ -646,6 +646,7 @@ egressLatency = 180
 				LogMinDelayReqInterval: -1,
 				IngressLatency:         420,
 				EgressLatency:          180,
+				AnnounceReceiptTimeout: 3,
 			},
 			TxTimestampTimeout:       txTimeout,
 			PTPMinorVersionReason:    minorReason,
@@ -655,11 +656,12 @@ egressLatency = 180
 	const minimal = "[phc]\ninterface = \"eth0\"\n[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n"
 	minimalSettings := &ptpServerSettings{
 		Instance: ptp.Config{
-			ClockIdentity:       ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 'S', 'P'},
-			Priority1:           128,
-			Priority2:           128,
-			PTPMinorVersion:     1,
-			LogAnnounceInterval: 1,
+			ClockIdentity:          ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 'S', 'P'},
+			Priority1:              128,
+			Priority2:              128,
+			PTPMinorVersion:        1,
+			LogAnnounceInterval:    1,
+			AnnounceReceiptTimeout: 3,
 		},
 		TxTimestampTimeout:       10 * time.Millisecond,
 		PTPMinorVersionReason:    "default",
@@ -718,6 +720,12 @@ egressLatency = 180
 			toml:   minimal + "ptpMinorVersion = 0\nclockIdentityVersion = 1\n",
 			expect: withID(minimalSettings, 0, "configured", minimalSettings.Instance.ClockIdentity),
 		},
+		{name: "initialListen", toml: minimal + "initialListen = true\nannounceReceiptTimeout = 5\n", expect: func() *ptpServerSettings {
+			c := *minimalSettings
+			c.Instance.InitialListen, c.Instance.AnnounceReceiptTimeout = true, 5
+			return &c
+		}()},
+		{name: "announceReceiptTimeout 1", toml: minimal + "announceReceiptTimeout = 1\n", expectErr: true},
 		{name: "clockIdentityVersion 2", toml: minimal + "clockIdentityVersion = 2\n", expectErr: true},
 		{name: "missing interface", toml: "[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n", expectErr: true},
 		{name: "missing udsAddress", toml: "[phc]\ninterface = \"eth0\"\n", expectErr: true},

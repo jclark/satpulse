@@ -86,6 +86,8 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 		"announceInterval", ptp.LogIntervalDuration(ic.LogAnnounceInterval).String(),
 		"ingressLatency", ic.IngressLatency.Nanoseconds(),
 		"egressLatency", ic.EgressLatency.Nanoseconds(),
+		"initialListen", ic.InitialListen,
+		"announceReceiptTimeout", ic.AnnounceReceiptTimeout,
 		"udsAddress", uds)
 	mgmt, err := listenMgmtUDS(uds)
 	if err != nil {

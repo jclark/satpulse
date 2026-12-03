@@ -124,6 +124,8 @@ type ServerConfig struct {
 	TxTimestampTimeout     *float64 `toml:"txTimestampTimeout"` // in seconds
 	IngressLatency         int64    `toml:"ingressLatency"`     // in nanoseconds
 	EgressLatency          int64    `toml:"egressLatency"`      // in nanoseconds
+	InitialListen          bool     `toml:"initialListen"`
+	AnnounceReceiptTimeout *uint8   `toml:"announceReceiptTimeout"`
 }
 
 type NTPConfig struct {
@@ -414,6 +416,9 @@ const (
 	minLogInterval = -7
 	maxLogInterval = 7
 	maxLatencyNS   = 10_000_000 // 10 ms
+
+	defaultAnnounceReceiptTimeout = 3
+	minAnnounceReceiptTimeout     = 2
 )
 
 // validate checks the [ptp] table's values, in both modes.
@@ -463,6 +468,9 @@ func (cfg *ServerConfig) validate() error {
 	}
 	if cfg.EgressLatency < -maxLatencyNS || cfg.EgressLatency > maxLatencyNS {
 		return fmt.Errorf("ptp.server.egressLatency must be between -%d and %d ns", maxLatencyNS, maxLatencyNS)
+	}
+	if t := cfg.AnnounceReceiptTimeout; t != nil && *t < minAnnounceReceiptTimeout {
+		return fmt.Errorf("ptp.server.announceReceiptTimeout must be between %d and 255, got %d", minAnnounceReceiptTimeout, *t)
 	}
 	return nil
 }
@@ -598,9 +606,14 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 			LogMinDelayReqInterval: srv.LogMinDelayReqInterval,
 			IngressLatency:         time.Duration(srv.IngressLatency),
 			EgressLatency:          time.Duration(srv.EgressLatency),
+			InitialListen:          srv.InitialListen,
+			AnnounceReceiptTimeout: defaultAnnounceReceiptTimeout,
 		},
 	}
 	inst := &res.Instance
+	if srv.AnnounceReceiptTimeout != nil {
+		inst.AnnounceReceiptTimeout = *srv.AnnounceReceiptTimeout
+	}
 	if pc.Priority1 != nil {
 		inst.Priority1 = *pc.Priority1
 	}

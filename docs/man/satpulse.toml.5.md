@@ -247,6 +247,8 @@ The `[ptp.server]` sub-table holds port-level (`portDS`, `timestampCorrectionPor
 * `txTimestampTimeout` - maximum time in seconds to wait for a hardware TX timestamp after sending a Sync message (float). Must be positive and shorter than the Sync interval. Defaults to `0.1` on hardware with slow MDIO TX timestamps (CM4/CM5) and `0.01` otherwise, so a Sync interval no longer than the default needs a shorter `txTimestampTimeout` set explicitly.
 * `ingressLatency` - RX timestamp latency in nanoseconds, subtracted from hardware RX timestamps, between -10000000 and 10000000 (default `0`).
 * `egressLatency` - TX timestamp latency in nanoseconds, added to hardware TX timestamps, between -10000000 and 10000000 (default `0`).
+* `initialListen` - a boolean; if true, the server waits in the PTP LISTENING state for `announceReceiptTimeout` Announce intervals, plus a random fraction of one, before it first sends anything; it does not wait again when carrier returns (default `false`).
+* `announceReceiptTimeout` - the number of Announce intervals used by `initialListen`, between 2 and 255 (default `3`).
 
 Example using SatPulse's PTP server:
 

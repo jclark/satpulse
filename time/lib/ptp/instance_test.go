@@ -19,7 +19,11 @@ var (
 )
 
 func testInstance(minor uint8) *Instance {
-	return NewInstance(Config{
+	return NewInstance(testConfig(minor))
+}
+
+func testConfig(minor uint8) Config {
+	return Config{
 		ClockIdentity:          testClockID,
 		DomainNumber:           2,
 		MajorSdoID:             1,
@@ -31,7 +35,7 @@ func testInstance(minor uint8) *Instance {
 		LogMinDelayReqInterval: -1,
 		IngressLatency:         500,
 		EgressLatency:          250,
-	})
+	}
 }
 
 func delayReq(domain uint8) []byte {
@@ -279,6 +283,81 @@ func TestSchedule(t *testing.T) {
 			event:      func() Output { return inst.Tick(at(31 * time.Second)) },
 			expect:     []sentMsg{sync(4)},
 			expectNext: at(32 * time.Second),
+		},
+	}
+	for _, tc := range tests {
+		got := summarize(t, tc.event())
+		if !reflect.DeepEqual(got, tc.expect) {
+			t.Errorf("%s:\ngot  %+v\nwant %+v", tc.name, got, tc.expect)
+		}
+		if next := inst.Next(); !next.Equal(tc.expectNext) {
+			t.Errorf("%s: next %v, want %v", tc.name, next, tc.expectNext)
+		}
+	}
+}
+
+// TestInitialListen checks that with InitialListen the port waits in
+// LISTENING, for 3.5 announce intervals of 2 s with the random part fixed
+// at 0.5, before it first becomes master, but not when the network comes up
+// again after that.
+func TestInitialListen(t *testing.T) {
+	cfg := testConfig(1)
+	cfg.InitialListen, cfg.AnnounceReceiptTimeout = true, 3
+	inst := NewInstance(cfg)
+	inst.random = func() float64 { return 0.5 }
+	t0 := time.Now()
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	tests := []struct {
+		name       string
+		event      func() Output
+		expect     []sentMsg
+		expectNext time.Time
+	}{
+		{
+			name:       "network up",
+			event:      func() Output { return inst.NetworkUp(at(0)) },
+			expectNext: at(7 * time.Second),
+		},
+		{
+			name:       "Delay_Req while listening",
+			event:      func() Output { return inst.EventMessage(delayReq(2), testEpochTime) },
+			expectNext: at(7 * time.Second),
+		},
+		{
+			name:       "Tick while listening",
+			event:      func() Output { return inst.Tick(at(5 * time.Second)) },
+			expectNext: at(7 * time.Second),
+		},
+		{
+			name:  "network down while listening",
+			event: func() Output { inst.NetworkDown(); return Output{} },
+		},
+		{
+			name:       "listening starts afresh",
+			event:      func() Output { return inst.NetworkUp(at(10 * time.Second)) },
+			expectNext: at(17 * time.Second),
+		},
+		{
+			name:       "master",
+			event:      func() Output { return inst.Tick(at(17 * time.Second)) },
+			expect:     []sentMsg{{Type: ptpmsg.MessageTypeAnnounce, Seq: 0}},
+			expectNext: at(18 * time.Second),
+		},
+		{
+			name:       "first Sync",
+			event:      func() Output { return inst.Tick(at(18 * time.Second)) },
+			expect:     []sentMsg{{Type: ptpmsg.MessageTypeSync, Seq: 0}},
+			expectNext: at(19 * time.Second),
+		},
+		{
+			name:  "network down",
+			event: func() Output { inst.NetworkDown(); return Output{} },
+		},
+		{
+			name:       "master again at once",
+			event:      func() Output { return inst.NetworkUp(at(30 * time.Second)) },
+			expect:     []sentMsg{{Type: ptpmsg.MessageTypeAnnounce, Seq: 1}},
+			expectNext: at(31 * time.Second),
 		},
 	}
 	for _, tc := range tests {

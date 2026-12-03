@@ -4,6 +4,7 @@ package ptp
 
 import (
 	"encoding"
+	"math/rand/v2"
 	"time"
 
 	"github.com/jclark/satpulse/gps/ptime"
@@ -26,11 +27,19 @@ type Config struct {
 	LogMinDelayReqInterval int8
 	IngressLatency         time.Duration // subtracted from RX timestamps
 	EgressLatency          time.Duration // added to TX timestamps
+	// InitialListen makes the port wait in the LISTENING state before it
+	// first becomes master, for AnnounceReceiptTimeout announce intervals
+	// plus a random fraction of one, as IEEE 1588-2019 9.2.6.12 specifies.
+	InitialListen          bool
+	AnnounceReceiptTimeout uint8
 }
 
 // Instance is a PTP Instance for the case that satpulse implements. It acts
 // only as grandmaster, with no BMCA, and has a single port, which uses the
-// two-step end-to-end delay mechanism. The UTC offset it advertises is fixed
+// two-step end-to-end delay mechanism. With Config.InitialListen, the port
+// waits in LISTENING once, when the network first comes up; otherwise, and
+// whenever the network comes up again, it is master at once, since loss of
+// carrier is not a fault that takes it out of MASTER. The UTC offset it advertises is fixed
 // at 37 s, and it never advertises a leap second.
 //
 // Instance holds the protocol state and does no I/O, starts no goroutines
@@ -50,6 +59,9 @@ type Instance struct {
 	pendingSeq       uint16
 	nextSync         time.Time
 	nextAnnounce     time.Time
+	listened         bool      // the port has been master
+	listenUntil      time.Time // while listening, when the port becomes master
+	random           func() float64
 }
 
 const (
@@ -65,6 +77,8 @@ func NewInstance(cfg Config) *Instance {
 		syncInterval:     LogIntervalDuration(cfg.LogSyncInterval),
 		announceInterval: LogIntervalDuration(cfg.LogAnnounceInterval),
 		gs:               InitialGrandmasterSettings(),
+		listened:         !cfg.InitialListen,
+		random:           rand.Float64,
 	}
 }
 
@@ -109,13 +123,27 @@ type Output struct {
 }
 
 // NetworkUp tells inst that it can send on the network, from now. An
-// Announce is due at once and the first Sync one Sync interval later.
+// Announce is due at once and the first Sync one Sync interval later, unless
+// the port has still to wait in LISTENING; it then starts waiting afresh,
+// since it could not listen while the network was down.
 func (inst *Instance) NetworkUp(now time.Time) Output {
 	inst.up = true
 	inst.syncPending = false
+	if !inst.listened {
+		timeout := float64(inst.cfg.AnnounceReceiptTimeout) + inst.random()
+		inst.listenUntil = now.Add(time.Duration(timeout * float64(inst.announceInterval)))
+		return Output{}
+	}
+	inst.becomeMaster(now)
+	return inst.Tick(now)
+}
+
+// becomeMaster makes an Announce due at now and the first Sync one Sync
+// interval later.
+func (inst *Instance) becomeMaster(now time.Time) {
+	inst.listened = true
 	inst.nextAnnounce = now
 	inst.nextSync = now.Add(inst.syncInterval)
-	return inst.Tick(now)
 }
 
 // NetworkDown tells inst that it can no longer send on the network. It
@@ -135,6 +163,9 @@ func (inst *Instance) Next() time.Time {
 	if !inst.up {
 		return time.Time{}
 	}
+	if !inst.listened {
+		return inst.listenUntil
+	}
 	if inst.nextSync.Before(inst.nextAnnounce) {
 		return inst.nextSync
 	}
@@ -147,6 +178,12 @@ func (inst *Instance) Tick(now time.Time) Output {
 	var out Output
 	if !inst.up {
 		return out
+	}
+	if !inst.listened {
+		if now.Before(inst.listenUntil) {
+			return out
+		}
+		inst.becomeMaster(inst.listenUntil)
 	}
 	if !now.Before(inst.nextSync) {
 		inst.nextSync = nextDue(inst.nextSync, now, inst.syncInterval)
@@ -201,13 +238,17 @@ func (inst *Instance) SyncFailed(seq uint16) {
 
 // EventMessage handles a message received on the event port, with its RX
 // timestamp. It returns the Delay_Resp for a Delay_Req in inst's domain,
-// and nothing for any other message. A Delay_Req from inst's own port
+// and nothing for any other message, or for any message while the port is
+// in LISTENING. A Delay_Req from inst's own port
 // identity, which can come only from a duplicate clockIdentity or a
 // reflecting network, is ignored, as for a message the port itself sent.
 // A Delay_Req with the unicastFlag set is ignored, as IEEE 1588-2019
 // requires of a port that cannot send a unicast Delay_Resp.
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output {
 	var out Output
+	if !inst.listened {
+		return out
+	}
 	req, err := ptpmsg.UnmarshalDelayReq(b)
 	if err != nil || !inst.matchDomain(&req.Header) || req.SourcePortIdentity == inst.sourcePort() ||
 		req.FlagField&ptpmsg.FlagUnicast != 0 {
