@@ -32,6 +32,13 @@ The server takes them from the authorities that define UTC, not from the GNSS re
 leap seconds end on 20 May 2027 (CGPM Resolution 5, 2026), and IERS Bulletin C has announced none at the end of 2026,
 so TAI - UTC stays at 37 s.
 
+## Kernel version
+
+The server needs Linux 5.7 or later.
+It binds its sockets to the network interface,
+and before 5.7 the kernel allows that only with the `CAP_NET_RAW` capability,
+which `satpulse-ptp.service` does not grant.
+
 ## Firewall
 
 The server receives Delay_Req messages from clients on UDP port 319.
