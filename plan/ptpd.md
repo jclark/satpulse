@@ -932,16 +932,19 @@ packet's source address.
 
 ## Phasing
 
-All phases build on the prerequisite, PR 577. Phases 1 to 3 take their
-code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd` itself
-(PR 576): once phases 1 to 3 are merged, master is merged into `ptpd`,
-whose new commits then replace PTP management with the channel's receiving
-end and set `SO_REUSEADDR`, so that its diff against master is phase 4
-alone.
+All phases build on the prerequisite, PR 577. Phases 1, 2a and 3 take
+their code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd`
+itself (PR 576): once phases 1 to 3 are merged, master is merged into
+`ptpd`, whose new commits then replace PTP management with the channel's
+receiving end, so that its diff against master is phase 4 alone.
 
 1. **PTP messages** (depends on 577): the additions to `time/lib/ptpmsg`.
-2. **PTP tool** (depends on 1): `time/lib/sockts`, `time/internal/txts`
-   and `satpulsetool ptp`. It can ship on its own.
+2. **PTP tool**, in two PRs:
+   1. **Timestamped sockets** (2a, depends on 577): `time/lib/sockts`
+      and `time/internal/txts`.
+   2. **`satpulsetool ptp`** (2b, depends on 1 and 2a): the tool, with the
+      additions to `time/lib/sockts` that it needs. It can ship on its
+      own.
 3. **Timing metadata channel** (depends on 577): `ptp.TimingMetadata`,
    satpulsed's sending end, and the page documenting the channel.
 4. **PTP server** (depends on 1, 2 and 3): `ptp.Instance`, the
