@@ -35,13 +35,17 @@ func testInstance(minor uint8) *Instance {
 }
 
 func delayReq(domain uint8) []byte {
+	return delayReqFrom(domain, testClientID)
+}
+
+func delayReqFrom(domain uint8, from ptpmsg.PortIdentity) []byte {
 	var req ptpmsg.DelayReqMsg
 	req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
 	req.SetMajorSdoID(1)
 	req.DomainNumber = domain
 	req.CorrectionField = 0x12340000
 	req.SequenceID = 77
-	req.SourcePortIdentity = testClientID
+	req.SourcePortIdentity = from
 	return mustMarshal(&req)
 }
 
@@ -56,6 +60,7 @@ func TestEventMessage(t *testing.T) {
 		{"PTPv2.0", 0, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x02, ptpmsg.ControlDelayResp)}},
 		{"PTPv2.1", 1, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x12, 0)}},
 		{"other domain", 1, delayReq(3), nil},
+		{"own port identity", 1, delayReqFrom(2, testPort), nil},
 		{"not Delay_Req", 1, sync, nil},
 		{"too short", 1, delayReq(2)[:40], nil},
 	}
@@ -121,7 +126,7 @@ func TestAnnounce(t *testing.T) {
 		CurrentUTCOffset:     37,
 		GrandmasterPriority1: 64,
 		GrandmasterClockQuality: ptpmsg.ClockQuality{
-			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockClass:              ptpmsg.ClockClassDefault,
 			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
 			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
@@ -143,7 +148,7 @@ type sentMsg struct {
 
 func summarize(t *testing.T, out Output) []sentMsg {
 	var msgs []sentMsg
-	for _, b := range append([][]byte{out.Sync}, out.General...) {
+	for _, b := range append([][]byte{out.Sync, out.FollowUp}, out.General...) {
 		if b == nil {
 			continue
 		}
@@ -308,8 +313,9 @@ func TestManagement(t *testing.T) {
 			ClockAccuracy:           ptpmsg.ClockAccuracyWithin100ns,
 			OffsetScaledLogVariance: 0x4e5d,
 		},
-		UTCOffset:  35,
-		TimeFlags:  ptpmsg.PTPTimescale | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable | ptpmsg.Leap61,
+		UTCOffset: 35,
+		TimeFlags: ptpmsg.PTPTimescale | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable | ptpmsg.Leap61 |
+			ptpmsg.SynchronizationUncertain | 0x80, // reserved bit
 		TimeSource: ptpmsg.TimeSourceGNSS,
 	}
 	stored := set

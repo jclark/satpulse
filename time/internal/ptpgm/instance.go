@@ -51,8 +51,14 @@ func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn
 	for {
 		var rxCh chan rxPacket
 		var syncEvents chan txts.Event
-		if w.sess != nil {
-			rxCh, syncEvents = w.sess.rxCh, w.sess.syncEvents
+		var wrote chan struct{}
+		if s := w.sess; s != nil {
+			syncEvents = s.syncEvents
+			if s.acceptingEvents() {
+				rxCh = s.rxCh
+			} else {
+				wrote = s.wrote
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -68,6 +74,8 @@ func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn
 			w.handleNetEvent(ev)
 		case pkt := <-rxCh:
 			w.dispatch(inst.EventMessage(pkt.data, pkt.ts))
+		case <-wrote:
+			// The general queue may have room for event messages again.
 		case ev := <-syncEvents:
 			if ev.Err != nil {
 				w.syncErrLog.warn(lg, "no TX timestamp for Sync; skipping Follow_Up", ev.Err)
@@ -143,9 +151,14 @@ func (w *instanceWorker) dispatch(out ptp.Output) {
 	if s == nil {
 		return
 	}
-	if out.Sync != nil && !s.sendSync(out.SyncSeq, out.Sync) {
-		w.syncDropLog.warn(w.lg, "dropped Sync", errors.New("Sync sender busy"))
-		w.inst.SyncFailed(out.SyncSeq)
+	if out.Sync != nil {
+		if err := s.sendSync(out.SyncSeq, out.Sync); err != nil {
+			w.syncDropLog.warn(w.lg, "skipped Sync", err)
+			w.inst.SyncFailed(out.SyncSeq)
+		}
+	}
+	if out.FollowUp != nil && !s.sendFollowUp(out.FollowUp) {
+		w.genDropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))
 	}
 	for _, b := range out.General {
 		if !s.sendGeneral(b) {

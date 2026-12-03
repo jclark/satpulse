@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jclark/satpulse/gps/ptime"
@@ -43,6 +44,12 @@ type Net struct {
 // the general writer. Each delivers to the worker's loop on a channel; the
 // loop stops reading them when it stops the session, so each send to the
 // loop also selects on the session's context.
+//
+// A general message, once queued, is always sent: the loop stops taking
+// event messages while the general writer's queue is nearly full, so that
+// excess Delay_Reqs are dropped by the kernel on receipt rather than their
+// Delay_Resps dropped here, and the rest of the queue is kept for Follow_Up
+// and Announce.
 type netSession struct {
 	cancel     context.CancelFunc
 	rx         EventRx
@@ -51,6 +58,10 @@ type netSession struct {
 	syncs      *txts.Sender
 	syncEvents chan txts.Event
 	genCh      chan []byte
+	queued     uint64        // general messages queued; used only by the loop
+	followUp   uint64        // queued as it was after the last Follow_Up
+	written    atomic.Uint64 // general messages the writer has finished with
+	wrote      chan struct{} // signaled after each general message is written
 }
 
 type rxPacket struct {
@@ -62,6 +73,10 @@ const (
 	maxEventSize = 1500
 	// genQueueLen is the number of general messages that can wait to be sent.
 	genQueueLen = 64
+	// genReserve is the part of the queue kept for Follow_Up and Announce,
+	// each queued at most once an interval, by not taking event messages,
+	// each of which may need a Delay_Resp.
+	genReserve = 8
 )
 
 // startNetSession starts the components on the transports in n, and takes
@@ -75,17 +90,40 @@ func startNetSession(ctx context.Context, n *Net, txTimestampTimeout time.Durati
 		syncs:      txts.NewSender(n.Tx, n.ReopenTx, txTimestampTimeout, lg),
 		syncEvents: make(chan txts.Event),
 		genCh:      make(chan []byte, genQueueLen),
+		wrote:      make(chan struct{}, 1),
 	}
 	s.wg.Go(func() { runReceiver(ctx, n.Rx, s.rxCh, lg) })
 	s.wg.Go(func() { s.syncs.Run(ctx, s.syncEvents) })
-	s.wg.Go(func() { runGeneralWriter(ctx, n.Gen, s.genCh, lg) })
+	s.wg.Go(func() { s.runGeneralWriter(ctx, n.Gen, lg) })
 	return s
 }
 
-// sendSync hands a Sync to the Sync sender without blocking, and reports
-// false if it could not.
-func (s *netSession) sendSync(seq uint16, b []byte) bool {
-	return s.syncs.Send(seq, b)
+// acceptingEvents reports whether the general queue has room for a
+// Delay_Resp outside the part kept for Follow_Up and Announce.
+func (s *netSession) acceptingEvents() bool {
+	return len(s.genCh) < genQueueLen-genReserve
+}
+
+// sendSync hands a Sync to the Sync sender without blocking. It returns an
+// error if it could not, or if the previous Sync's Follow_Up has not yet
+// been written, since a Follow_Up must be sent before the next Sync.
+func (s *netSession) sendSync(seq uint16, b []byte) error {
+	if s.written.Load() < s.followUp {
+		return errors.New("previous Follow_Up not yet sent")
+	}
+	if !s.syncs.Send(seq, b) {
+		return errors.New("Sync sender busy")
+	}
+	return nil
+}
+
+// sendFollowUp is sendGeneral for a Follow_Up.
+func (s *netSession) sendFollowUp(b []byte) bool {
+	if !s.sendGeneral(b) {
+		return false
+	}
+	s.followUp = s.queued
+	return true
 }
 
 // sendGeneral hands a general message to the general writer without
@@ -93,6 +131,7 @@ func (s *netSession) sendSync(seq uint16, b []byte) bool {
 func (s *netSession) sendGeneral(b []byte) bool {
 	select {
 	case s.genCh <- b:
+		s.queued++
 		return true
 	default:
 		return false
@@ -130,7 +169,7 @@ func runReceiver(ctx context.Context, rx EventRx, out chan<- rxPacket, lg *slog.
 
 // runGeneralWriter sends general messages until ctx is canceled. It closes
 // gen when ctx is canceled, so that a blocked write returns.
-func runGeneralWriter(ctx context.Context, gen GeneralTx, msgs <-chan []byte, lg *slog.Logger) {
+func (s *netSession) runGeneralWriter(ctx context.Context, gen GeneralTx, lg *slog.Logger) {
 	stop := context.AfterFunc(ctx, func() { _ = gen.Close() })
 	defer func() {
 		stop()
@@ -140,14 +179,20 @@ func runGeneralWriter(ctx context.Context, gen GeneralTx, msgs <-chan []byte, lg
 	for {
 		var b []byte
 		select {
-		case b = <-msgs:
+		case b = <-s.genCh:
 		case <-ctx.Done():
 			return
 		}
-		if _, err := gen.Write(b); err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return
-			}
+		_, err := gen.Write(b)
+		if err != nil && (ctx.Err() != nil || errors.Is(err, net.ErrClosed)) {
+			return
+		}
+		s.written.Add(1)
+		select {
+		case s.wrote <- struct{}{}:
+		default:
+		}
+		if err != nil {
 			errLog.warn(lg, "error sending PTP general message", err)
 		}
 	}

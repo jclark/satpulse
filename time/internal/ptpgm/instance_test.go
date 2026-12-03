@@ -120,10 +120,11 @@ func (f *fakeTxConn) Close() error {
 }
 
 // fakeGeneralTx records the messages written. If block is set, each Write
-// blocks until Close.
+// blocks until Close; if gate is set, each Write waits until gate is closed.
 type fakeGeneralTx struct {
 	mu       sync.Mutex
 	block    bool
+	gate     chan struct{}
 	closedCh chan struct{}
 	sent     [][]byte
 	closed   bool
@@ -137,6 +138,13 @@ func (f *fakeGeneralTx) Write(b []byte) (int, error) {
 	if f.block {
 		<-f.closedCh
 		return 0, net.ErrClosed
+	}
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-f.closedCh:
+			return 0, net.ErrClosed
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -342,6 +350,72 @@ func TestInstanceWorker(t *testing.T) {
 		}
 		if got := summarize(t, gen2.sent); !reflect.DeepEqual(got, expect2) {
 			t.Errorf("after the network came up again:\ngot  %+v\nwant %+v", got, expect2)
+		}
+	})
+}
+
+// TestInstanceWorkerBackpressure stalls the general socket while Delay_Reqs
+// keep arriving: none of their Delay_Resps is dropped, Follow_Up and
+// Announce still find room in the queue, and a Sync is skipped while the
+// previous Sync's Follow_Up has not been written.
+func TestInstanceWorkerBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inst := ptp.NewInstance(ptp.Config{
+			ClockIdentity:       testClockID,
+			DomainNumber:        2,
+			PTPMinorVersion:     1,
+			LogAnnounceInterval: 1,
+		})
+		netCh := make(chan NetEvent)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			InstanceWorker(ctx, inst, newFakeMgmtConn(), netCh, 10*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		}()
+		const numReqs = 80
+		rx := &fakeEventRx{ch: make(chan fakeRxPacket, numReqs), closed: make(chan struct{})}
+		tx, gen := newFakeTxConn(0), newFakeGeneralTx(false)
+		gen.gate = make(chan struct{})
+		// Announce 0 is due at once, and its write stalls.
+		netEvent(netCh, &Net{Rx: rx, Tx: tx, Gen: gen})
+		var req ptpmsg.DelayReqMsg
+		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
+		req.DomainNumber = 2
+		req.SourcePortIdentity = testClientID
+		for i := range numReqs {
+			req.SequenceID = uint16(i)
+			data, _ := req.MarshalBinary()
+			rx.ch <- fakeRxPacket{data, testEpochTime + ptime.Time(i)}
+		}
+		// Sync 0 at 1 s gets a Follow_Up; Sync 1 at 2 s is skipped, since
+		// that Follow_Up has not been written; Announce 1 at 2 s.
+		time.Sleep(2100 * time.Millisecond)
+		synctest.Wait()
+		close(gen.gate)
+		// Writing the queue wakes the loop to take the remaining Delay_Reqs,
+		// before anything else is due.
+		synctest.Wait()
+		gen.mu.Lock()
+		if n := len(gen.sent); n != numReqs+3 {
+			t.Errorf("%d messages sent once the socket was unblocked, want %d", n, numReqs+3)
+		}
+		gen.mu.Unlock()
+		// Sync 2 at 3 s.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		cancel()
+		<-done
+		expect := []sentMsg{
+			{ptpmsg.MessageTypeFollowUp, 0, testEpochTime.Add(time.Second)},
+			{ptpmsg.MessageTypeFollowUp, 2, testEpochTime.Add(2 * time.Second)},
+		}
+		for i := range numReqs {
+			expect = append(expect, sentMsg{ptpmsg.MessageTypeDelayResp, uint16(i), testEpochTime + ptime.Time(i)})
+		}
+		expect = append(expect, sentMsg{ptpmsg.MessageTypeAnnounce, 0, 0}, sentMsg{ptpmsg.MessageTypeAnnounce, 1, 0})
+		if got := summarize(t, gen.sent); !reflect.DeepEqual(got, expect) {
+			t.Errorf("got  %+v\nwant %+v", got, expect)
 		}
 	})
 }

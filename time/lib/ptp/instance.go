@@ -69,12 +69,14 @@ func NewInstance(cfg Config) *Instance {
 }
 
 // InitialGrandmasterSettings returns the settings an Instance advertises
-// before its first update: what ptp4l advertises with the ptp4l.conf that
-// satpulse ships, except that the UTC offset is 37 s and valid.
+// before its first update: what ptp4l advertises by default as a master,
+// except that the UTC offset is 37 s and valid. Its clockClass is the
+// default, 248, since the clock has no traceability until it has been
+// synchronized.
 func InitialGrandmasterSettings() pmc.GrandmasterSettings {
 	return pmc.GrandmasterSettings{
 		ClockQuality: ptpmsg.ClockQuality{
-			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockClass:              ptpmsg.ClockClassDefault,
 			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
 			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
@@ -99,8 +101,11 @@ type Output struct {
 	// caller must report its TX timestamp with SyncTimestamp, or the
 	// failure to get one with SyncFailed.
 	Sync    []byte
-	SyncSeq uint16   // the sequenceId of Sync
-	General [][]byte // messages to send on the general port
+	SyncSeq uint16 // the sequenceId of Sync
+	// FollowUp, if non-nil, is a Follow_Up to send on the general port. It
+	// must be sent before the next Sync.
+	FollowUp []byte
+	General  [][]byte // other messages to send on the general port
 }
 
 // NetworkUp tells inst that it can send on the network, from now. An
@@ -181,7 +186,7 @@ func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time) Output {
 		return out
 	}
 	inst.syncPending = false
-	out.General = append(out.General, inst.buildFollowUp(seq, ts))
+	out.FollowUp = inst.buildFollowUp(seq, ts)
 	return out
 }
 
@@ -196,11 +201,13 @@ func (inst *Instance) SyncFailed(seq uint16) {
 
 // EventMessage handles a message received on the event port, with its RX
 // timestamp. It returns the Delay_Resp for a Delay_Req in inst's domain,
-// and nothing for any other message.
+// and nothing for any other message. A Delay_Req from inst's own port
+// identity, which can come only from a duplicate clockIdentity or a
+// reflecting network, is ignored, as for a message the port itself sent.
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output {
 	var out Output
 	req, err := ptpmsg.UnmarshalDelayReq(b)
-	if err != nil || !inst.matchDomain(&req.Header) {
+	if err != nil || !inst.matchDomain(&req.Header) || req.SourcePortIdentity == inst.sourcePort() {
 		return out
 	}
 	out.General = append(out.General, inst.buildDelayResp(req, rxTS))
@@ -294,9 +301,10 @@ func (inst *Instance) GrandmasterSettings() pmc.GrandmasterSettings {
 // Management handles a management message and returns the reply, or nil if
 // there is none. It supports GET and SET of GRANDMASTER_SETTINGS_NP, which
 // satpulsed uses with ptp4l, and answers any other management ID with
-// NO_SUCH_ID; it ignores RESPONSE and ACKNOWLEDGE. The UTC offset and leap
-// flags are not taken from a SET: the stored settings always have an offset
-// of 37 s, valid, and no leap second, so a GET shows what Announce sends.
+// NO_SUCH_ID; it ignores RESPONSE and ACKNOWLEDGE. Of the time flags, a SET
+// sets only ptpTimescale, timeTraceable and frequencyTraceable, and the UTC
+// offset is not taken from it: the stored settings always have an offset of
+// 37 s, valid, and no leap second, so a GET shows what Announce sends.
 // changed reports whether a SET changed the settings. An error means that
 // req is malformed. As with ptp4l, a message for another domain, or whose
 // target clockIdentity is neither inst's nor the wildcard, is ignored.
@@ -341,10 +349,11 @@ func (inst *Instance) Management(req []byte) (reply []byte, changed bool, err er
 }
 
 // sanitizeGrandmasterSettings fixes the UTC offset at 37 s, valid, and
-// clears the leap flags.
+// clears the leap flags. It also clears synchronizationUncertain, which
+// Instance does not implement, and the reserved bit, which must be sent as 0.
 func sanitizeGrandmasterSettings(gs pmc.GrandmasterSettings) pmc.GrandmasterSettings {
 	gs.UTCOffset = fixedUTCOffset
-	gs.TimeFlags &^= ptpmsg.Leap59 | ptpmsg.Leap61
+	gs.TimeFlags &= ptpmsg.PTPTimescale | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	gs.TimeFlags |= ptpmsg.CurrentUTCOffsetValid
 	return gs
 }
