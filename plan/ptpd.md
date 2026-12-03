@@ -256,11 +256,14 @@ implement the receiving end:
   start first.
 
 The socket is at `ptp.server.udsAddress`, which both processes read from
-the shared `satpulse.toml`. By default it is in a directory that systemd
-creates and removes with the server's unit (`RuntimeDirectory=`), with
-access for administrators only, so the server can remove whatever is at
-the path before listening, with no probing for a stale socket. Open:
-whether the path stays configurable.
+the shared `satpulse.toml`, so another PTP server implementing the channel
+can listen wherever it likes. satpulsed compiles in no path: the key has
+no default and is required in server mode. The shipped `satpulse.toml`
+suggests a path in the directory that systemd creates and removes with the
+server's unit (`RuntimeDirectory=`), with access for administrators only.
+Before listening, the server removes
+whatever is at the path if it is a socket, and refuses to start if it is
+anything else.
 
 The channel runs one way, satpulsed to server, until server status
 reporting (phase 5) adds messages the other way and a `hello` with the
