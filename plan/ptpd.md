@@ -203,8 +203,8 @@ Both processes read `ptp.server.udsAddress` from the shared `satpulse.toml`
 (see Configuration). linuxptp's `pmc` works against it, with or without
 `-z`, and so does `satpulsetool pmc` when `/var/run/ptp4l` is used.
 
-Until the first SET, the server advertises what ptp4l does with the
-`configs/ptp4l.conf` SatPulse ships: clockClass 52, clockAccuracy 0xFE,
+Until the first SET, the server advertises what ptp4l does by default as
+a master: clockClass 248, clockAccuracy 0xFE,
 offsetScaledLogVariance 0xFFFF, timeSource internal oscillator (0xA0),
 ptpTimescale set, and timeTraceable and frequencyTraceable clear. Unlike
 ptp4l, it already sends currentUtcOffset 37 with currentUtcOffsetValid set,
