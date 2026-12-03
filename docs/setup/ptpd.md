@@ -31,6 +31,3 @@ IEEE 1588-2019 requires these values to be traceable to a primary reference that
 The server takes them from the authorities that define UTC, not from the GNSS receiver:
 leap seconds end on 20 May 2027 (CGPM Resolution 5, 2026), and IERS Bulletin C has announced none at the end of 2026,
 so TAI - UTC stays at 37 s.
-
-The profile also requires a grandmaster's frequency to stay within 0.01% of nominal.
-satpulsed does not yet limit its adjustment of the PHC's frequency to that ([issue #579](https://github.com/jclark/satpulse/issues/579)).
