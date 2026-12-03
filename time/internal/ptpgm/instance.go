@@ -163,6 +163,10 @@ func (w *instanceWorker) dispatch(out ptp.Output) {
 	if out.FollowUp != nil && !s.sendFollowUp(out.FollowUp) {
 		w.genDropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))
 	}
+	if out.Announce != nil && !s.sendGeneral(out.Announce) {
+		w.genDropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))
+		w.inst.AnnounceNotSent()
+	}
 	for _, b := range out.General {
 		if !s.sendGeneral(b) {
 			w.genDropLog.warn(w.lg, "dropped general message", errors.New("send queue full"))

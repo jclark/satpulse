@@ -116,11 +116,8 @@ func delayResp(version uint8, ctrl ptpmsg.Control) ptpmsg.DelayRespMsg {
 
 func TestAnnounce(t *testing.T) {
 	out := testInstance(0).NetworkUp(time.Unix(0, 0))
-	if len(out.General) != 1 {
-		t.Fatalf("got %d general messages, want 1", len(out.General))
-	}
 	var got ptpmsg.AnnounceMsg
-	if err := got.UnmarshalBinary(out.General[0]); err != nil {
+	if err := got.UnmarshalBinary(out.Announce); err != nil {
 		t.Fatal(err)
 	}
 	expect := ptpmsg.AnnounceMsg{
@@ -159,7 +156,7 @@ type sentMsg struct {
 
 func summarize(t *testing.T, out Output) []sentMsg {
 	var msgs []sentMsg
-	for _, b := range append([][]byte{out.Sync, out.FollowUp}, out.General...) {
+	for _, b := range append([][]byte{out.Sync, out.FollowUp, out.Announce}, out.General...) {
 		if b == nil {
 			continue
 		}
@@ -294,6 +291,17 @@ func TestSchedule(t *testing.T) {
 			event:      func() Output { return inst.Tick(at(32 * time.Second)) },
 			expect:     []sentMsg{sync(4), announce(5)},
 			expectNext: at(33 * time.Second),
+		},
+		{
+			name:       "Announce not sent",
+			event:      func() Output { inst.AnnounceNotSent(); return Output{} },
+			expectNext: at(33 * time.Second),
+		},
+		{
+			name:       "next Announce takes its sequenceId",
+			event:      func() Output { return inst.Tick(at(34 * time.Second)) },
+			expect:     []sentMsg{announce(5)}, // Sync 4 still awaits its timestamp
+			expectNext: at(35 * time.Second),
 		},
 	}
 	for _, tc := range tests {
