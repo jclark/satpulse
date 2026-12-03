@@ -4,23 +4,33 @@ title: SatPulse's PTP server
 
 ## Conformance
 
-With the settings below, SatPulse's PTP server conforms to the Delay Request-Response Default PTP Profile of IEEE 1588-2019. {% include new-in.html version="0.4" %}
-Within that profile, it is a master-only ordinary clock, using the end-to-end delay request-response mechanism, two-step, over UDP/IPv4 multicast.
+With the settings below, SatPulse's PTP server conforms to the Delay Request-Response Default PTP Profile of IEEE 1588-2019 (profileIdentifier 00-1B-19-01-01-00). {% include new-in.html version="0.4" %}
+Within that profile, it is an ordinary clock whose port is master-only by design, using the end-to-end delay request-response mechanism, two-step, over UDP/IPv4 multicast.
+A master-only port ignores Announce messages, so the best master clock algorithm always makes it master.
 
 Conformance needs these settings in `[ptp.server]`:
 
 * `ptpMinorVersion = 1`.
   This is the default except on the CM4 and CM5, whose PHY does not timestamp PTPv2.1 messages.
 * `initialListen = true`.
-  The server then waits 6 to 8 s in the LISTENING state before it starts sending, as the profile requires.
+  The server then waits in the LISTENING state before it starts sending, as the profile requires,
+  for `announceReceiptTimeout` Announce intervals plus a random fraction of one: 6 to 8 s with the defaults.
+  It waits only at startup: loss of carrier is not treated as a fault, so the port stays master and resumes at once when carrier returns.
   By default it starts sending at once, as ptp4l does with `BMCA noop`.
 * `clockIdentityVersion = 1`.
   This is the default when `ptpMinorVersion` is 1.
   The server then derives the clock identity from the MAC address as IEEE 1588-2019 specifies.
   With `clockIdentityVersion = 0`, it derives it as IEEE 1588-2008 did, which is what ptp4l does.
 
+The derived clock identity starts with the OUI of the interface's MAC address.
+A locally administered MAC address has no OUI,
+so on such an interface conformance also needs `clockIdentity` in `[ptp]` set to an identity you have the right to use.
+
 The server always advertises a UTC offset of 37 s, marked valid, with no leap second pending.
-The profile requires these values to be traceable to a source of UTC.
-They are traceable to the authorities that define UTC:
+IEEE 1588-2019 requires these values to be traceable to a primary reference that provides UTC (9.4, 8.2.4.3).
+The server takes them from the authorities that define UTC, not from the GNSS receiver:
 leap seconds end on 20 May 2027 (CGPM Resolution 5, 2026), and IERS Bulletin C has announced none at the end of 2026,
 so TAI - UTC stays at 37 s.
+
+The profile also requires a grandmaster's frequency to stay within 0.01% of nominal.
+satpulsed does not yet limit its adjustment of the PHC's frequency to that ([issue #579](https://github.com/jclark/satpulse/issues/579)).
