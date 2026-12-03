@@ -40,11 +40,12 @@ type Conn interface {
 
 // Event reports the TX timestamp of the datagram sent as ID, or Err if it
 // could not be sent, has no hardware timestamp, or its timestamp did not
-// arrive within the timeout.
+// arrive within the timeout. NotSent is set if it could not be sent.
 type Event struct {
-	ID  uint16
-	TS  ptime.Time
-	Err error
+	ID      uint16
+	TS      ptime.Time
+	Err     error
+	NotSent bool
 }
 
 var (
@@ -170,7 +171,7 @@ func (o *owner) send(ctx context.Context, req sendRequest) {
 	if o.conn == nil {
 		o.reopenConn(ctx)
 		if o.conn == nil {
-			o.events = append(o.events, Event{ID: req.id, Err: errors.New("no connection to send on")})
+			o.events = append(o.events, Event{ID: req.id, Err: errors.New("no connection to send on"), NotSent: true})
 			return
 		}
 	}
@@ -182,7 +183,7 @@ func (o *owner) send(ctx context.Context, req sendRequest) {
 		o.loggedNoExp = true
 	}
 	if err != nil {
-		o.events = append(o.events, Event{ID: req.id, Err: err})
+		o.events = append(o.events, Event{ID: req.id, Err: err, NotSent: true})
 		if !explicit {
 			o.reopenConn(ctx)
 		}

@@ -219,7 +219,7 @@ func TestSenderExplicitKeys(t *testing.T) {
 						conn.set(func(f *fakeConn) { f.failNext = true })
 						send(t, s, 16)
 					},
-					expect: []Event{{ID: 16, Err: errSend}},
+					expect: []Event{{ID: 16, Err: errSend, NotSent: true}},
 				},
 				{
 					name:   "same connection after a failed send",
@@ -259,7 +259,7 @@ func TestSenderCounterKeys(t *testing.T) {
 						send(t, s, 14)
 						time.Sleep(readerPollTimeout)
 					},
-					expect: []Event{{ID: 14, Err: errSend}, {ID: 13, Err: ErrReopened}},
+					expect: []Event{{ID: 14, Err: errSend, NotSent: true}, {ID: 13, Err: ErrReopened}},
 				},
 				{
 					name:   "after the failed send",
@@ -274,7 +274,7 @@ func TestSenderCounterKeys(t *testing.T) {
 				{
 					name:   "send with no connection",
 					step:   func() { send(t, s, 17) },
-					expect: []Event{{ID: 17, Err: errors.New("no connection to send on")}},
+					expect: []Event{{ID: 17, Err: errors.New("no connection to send on"), NotSent: true}},
 				},
 			}
 		})

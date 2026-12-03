@@ -284,6 +284,17 @@ func TestSchedule(t *testing.T) {
 			expect:     []sentMsg{sync(4)},
 			expectNext: at(32 * time.Second),
 		},
+		{
+			name:       "Sync not sent",
+			event:      func() Output { inst.SyncNotSent(4); return Output{} },
+			expectNext: at(32 * time.Second),
+		},
+		{
+			name:       "next Sync takes its sequenceId",
+			event:      func() Output { return inst.Tick(at(32 * time.Second)) },
+			expect:     []sentMsg{sync(4), announce(5)},
+			expectNext: at(33 * time.Second),
+		},
 	}
 	for _, tc := range tests {
 		got := summarize(t, tc.event())

@@ -77,7 +77,10 @@ func InstanceWorker(ctx context.Context, inst *ptp.Instance, mgmt net.PacketConn
 		case <-wrote:
 			// The general queue may have room for event messages again.
 		case ev := <-syncEvents:
-			if ev.Err != nil {
+			if ev.NotSent {
+				w.syncErrLog.warn(lg, "could not send Sync", ev.Err)
+				inst.SyncNotSent(ev.ID)
+			} else if ev.Err != nil {
 				w.syncErrLog.warn(lg, "no TX timestamp for Sync; skipping Follow_Up", ev.Err)
 				inst.SyncFailed(ev.ID)
 			} else {
@@ -154,7 +157,7 @@ func (w *instanceWorker) dispatch(out ptp.Output) {
 	if out.Sync != nil {
 		if err := s.sendSync(out.SyncSeq, out.Sync); err != nil {
 			w.syncDropLog.warn(w.lg, "skipped Sync", err)
-			w.inst.SyncFailed(out.SyncSeq)
+			w.inst.SyncNotSent(out.SyncSeq)
 		}
 	}
 	if out.FollowUp != nil && !s.sendFollowUp(out.FollowUp) {

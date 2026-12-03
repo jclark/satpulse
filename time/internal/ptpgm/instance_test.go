@@ -357,7 +357,8 @@ func TestInstanceWorker(t *testing.T) {
 // TestInstanceWorkerBackpressure stalls the general socket while Delay_Reqs
 // keep arriving: none of their Delay_Resps is dropped, Follow_Up and
 // Announce still find room in the queue, and a Sync is skipped while the
-// previous Sync's Follow_Up has not been written.
+// previous Sync's Follow_Up has not been written, the next Sync taking its
+// sequenceId.
 func TestInstanceWorkerBackpressure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inst := ptp.NewInstance(ptp.Config{
@@ -401,14 +402,14 @@ func TestInstanceWorkerBackpressure(t *testing.T) {
 			t.Errorf("%d messages sent once the socket was unblocked, want %d", n, numReqs+3)
 		}
 		gen.mu.Unlock()
-		// Sync 2 at 3 s.
+		// Sync 1 at 3 s.
 		time.Sleep(time.Second)
 		synctest.Wait()
 		cancel()
 		<-done
 		expect := []sentMsg{
 			{ptpmsg.MessageTypeFollowUp, 0, testEpochTime.Add(time.Second)},
-			{ptpmsg.MessageTypeFollowUp, 2, testEpochTime.Add(2 * time.Second)},
+			{ptpmsg.MessageTypeFollowUp, 1, testEpochTime.Add(2 * time.Second)},
 		}
 		for i := range numReqs {
 			expect = append(expect, sentMsg{ptpmsg.MessageTypeDelayResp, uint16(i), testEpochTime + ptime.Time(i)})
