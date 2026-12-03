@@ -745,6 +745,74 @@ shorter than the Sync interval; a timeout that is not is a config error.
   ptp4l 3.1.1, ptp4l 4.x and Windows as clients, satpulsed driving the
   settings.
 
+## Next: a channel of its own between satpulsed and the server
+
+The server is a hardened, network-facing front end for satpulsed, built to
+work with satpulsed and nothing else. It runs in its own process so that
+the part exposed to packets from any host on the LAN has none of
+satpulsed's privileges (`satpulse-ptp.service` has only `CAP_NET_ADMIN` and
+`CAP_NET_BIND_SERVICE`; `satpulse@.service` has `CAP_SYS_TIME` and
+`CAP_DAC_OVERRIDE`). What makes it worth having over ptp4l is that it can
+be integrated with satpulsed: its status, including which PTP clients it
+serves, can appear in satpulsed's dashboard and Prometheus metrics.
+
+PTP management, which the server speaks now so that satpulsed can drive it
+as it drives ptp4l, cannot carry status and brings the edge cases below.
+So the server gets a channel of its own, and drops PTP management (and
+`pmc` support) entirely. satpulsed keeps PTP management for ptp4l: each
+kind of PTP server has its own path. This is incompatible with the current
+interface, so it should be done before the server ships.
+
+Transport: a Unix stream socket, on which the server listens and to which
+satpulsed connects, in a directory that systemd creates and removes with
+the unit (`RuntimeDirectory=`), with access for administrators only. The
+server accepts one connection at a time. satpulsed retries the connection
+every few seconds, so either process can start first.
+
+Messages: JSONL, one object per line with a `type` field.
+
+- `hello`, sent first by each side, with the protocol version. The two are
+  the same binary, so this matters only during a partial upgrade; the
+  server refuses a mismatch.
+- `settings`, satpulsed to server: the full grandmaster settings
+  (clockClass, clockAccuracy, offsetScaledLogVariance, timeSource,
+  timeTraceable, frequencyTraceable). Sent on every connection and every
+  change. It does not carry the UTC offset or leap flags, which the server
+  fixes.
+- `status`, server to satpulsed: serving state, carrier, counts of
+  messages sent, missed and dropped, and later the clients seen. Sent every
+  few seconds and at once on a change of state. Its JSON is the struct
+  satpulsed's observers receive.
+
+How this removes the edge cases of PTP management:
+
+- A restarted server gets the settings at once, since satpulsed resends
+  them on connecting (#456).
+- No confirmations, retries, timeouts or one-request-at-a-time: while
+  connected a write is delivered, and reconnecting resends everything. The
+  `Updater`'s last-attempt and retry logic is not needed on this path.
+- When satpulsed goes away, including by crashing, the server sees the
+  connection close and advertises the not-synchronized clockClass at once.
+  Today a crashed satpulsed leaves ptp4l advertising clockClass 6. The
+  update satpulsed sends as it shuts down is no longer needed.
+- No stale socket or symlink handling and no shared default path with
+  ptp4l, since the socket's directory is the unit's own.
+- No domain, sdoId or target clockIdentity matching, no malformed TLVs, no
+  NO_SUCH_ID or NOT_SUPPORTED replies, and no fields to override: the
+  message carries only what the server takes from satpulsed. Lines are
+  decoded strictly with a length limit, and anything invalid closes the
+  connection.
+- The server writes status with a deadline, and closes the connection if
+  satpulsed stops reading.
+
+In satpulsed, the reader of the connection passes each `status` to a new
+`obs.Observer` method, `PTPServerStatus`, so the existing observers can use
+it: `promobs` as metrics, `sseobs` for the dashboard, and a log observer
+for a JSONL file in `/var/log/satpulse`. A list of clients needs each
+client's address, which the receiver currently discards.
+
+Open: whether the socket path is fixed or stays configurable.
+
 ## Phasing
 
 1. The prerequisite PR: `time/lib/ptpmsg` and the `ptpgm` renames.
@@ -758,3 +826,5 @@ shorter than the Sync interval; a timeout that is not is a config error.
 7. `time/app/daemon`: `--ptp-server`, configuration and validation,
    hardware-dependent defaults, server-mode wiring.
 8. systemd unit, packaging, schema, docs.
+9. The channel between satpulsed and the server, replacing PTP
+   management, and status through satpulsed's observers.
