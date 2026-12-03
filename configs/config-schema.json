@@ -463,6 +463,11 @@
               "minimum": 0,
               "maximum": 1
             },
+            "clockIdentityVersion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
             "logSyncInterval": {
               "type": "integer",
               "default": 0,

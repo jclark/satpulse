@@ -596,9 +596,10 @@ server settings, in `[ptp.server]`):
 | `[ptp]` | `minorSdoId` | 0 | existing (`defaultDS`) |
 | `[ptp]` | `priority1` | 128 | `defaultDS` |
 | `[ptp]` | `priority2` | 128 | `defaultDS` |
-| `[ptp]` | `clockIdentity` | from MAC | `defaultDS`; linuxptp's text format (`001122.fffe.334455`); EUI-48 MAC a:b:c:d:e:f gives a:b:c:FF:FE:d:e:f, as linuxptp; all zeros also means from MAC |
+| `[ptp]` | `clockIdentity` | from MAC | `defaultDS`; linuxptp's text format (`001122.fffe.334455`); derived from the MAC as `clockIdentityVersion` says; all zeros also means from MAC |
 | `[ptp.server]` | `udsAddress` | (required in server mode) | socket on which the server receives satpulsed's updates (e.g. `"/var/run/ptp4l"`) |
 | `[ptp.server]` | `ptpMinorVersion` | hardware-dependent | `portDS`; see below |
+| `[ptp.server]` | `clockIdentityVersion` | `ptpMinorVersion` | 0: EUI-48 MAC a:b:c:d:e:f gives a:b:c:FF:FE:d:e:f (1588-2008, as linuxptp); 1: the MAC followed by 0x53 0x50, "SP" (1588-2019 7.5.2.2.2.2) |
 | `[ptp.server]` | `logSyncInterval` | 0 | `portDS` |
 | `[ptp.server]` | `logAnnounceInterval` | 1 | `portDS` |
 | `[ptp.server]` | `logMinDelayReqInterval` | 0 | `portDS` |

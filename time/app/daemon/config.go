@@ -117,6 +117,7 @@ type PTP4LConfig struct {
 type ServerConfig struct {
 	UDSAddress             string   `toml:"udsAddress"`
 	PTPMinorVersion        *uint8   `toml:"ptpMinorVersion"`
+	ClockIdentityVersion   *uint8   `toml:"clockIdentityVersion"`
 	LogSyncInterval        int8     `toml:"logSyncInterval"`
 	LogAnnounceInterval    int8     `toml:"logAnnounceInterval"`
 	LogMinDelayReqInterval int8     `toml:"logMinDelayReqInterval"`
@@ -434,6 +435,9 @@ func (cfg *ServerConfig) validate() error {
 	if cfg.PTPMinorVersion != nil && *cfg.PTPMinorVersion > 1 {
 		return fmt.Errorf("ptp.server.ptpMinorVersion must be 0 or 1, got %d", *cfg.PTPMinorVersion)
 	}
+	if cfg.ClockIdentityVersion != nil && *cfg.ClockIdentityVersion > 1 {
+		return fmt.Errorf("ptp.server.clockIdentityVersion must be 0 or 1, got %d", *cfg.ClockIdentityVersion)
+	}
 	for _, v := range []struct {
 		name string
 		val  int8
@@ -564,6 +568,10 @@ func (cfg *PTPConfig) sdoID() uint16 {
 	return uint16(cfg.MajorSdoID)<<8 | uint16(cfg.MinorSdoID)
 }
 
+// clockIdentityExt is the final 2 octets of a clockIdentity derived from a
+// 6-byte MAC address under IEEE 1588-2019: "SP", for SatPulse.
+var clockIdentityExt = [2]byte{'S', 'P'}
+
 // ptpServerSettings holds the settings server mode runs with, after
 // applying hardware-dependent defaults.
 type ptpServerSettings struct {
@@ -593,15 +601,6 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 		},
 	}
 	inst := &res.Instance
-	if pc.ClockIdentity != nil && !pc.ClockIdentity.IsZero() {
-		inst.ClockIdentity = *pc.ClockIdentity
-	} else {
-		id, err := ptpmsg.ClockIdentityFromMAC(mac)
-		if err != nil {
-			return nil, configErrorf("cannot derive ptp.clockIdentity from the MAC address of interface %s (%v); set ptp.clockIdentity", cfg.PHC.Interface, err)
-		}
-		inst.ClockIdentity = id
-	}
 	if pc.Priority1 != nil {
 		inst.Priority1 = *pc.Priority1
 	}
@@ -619,6 +618,25 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 	// minorSdoId octet was reserved.
 	if inst.PTPMinorVersion == 0 && pc.sdoID() != 0 {
 		return nil, configErrorf("ptp.majorSdoId and ptp.minorSdoId must be 0 with PTPv2.0 (ptp.server.ptpMinorVersion 0: %s)", res.PTPMinorVersionReason)
+	}
+	if pc.ClockIdentity != nil && !pc.ClockIdentity.IsZero() {
+		inst.ClockIdentity = *pc.ClockIdentity
+	} else {
+		version := inst.PTPMinorVersion
+		if srv.ClockIdentityVersion != nil {
+			version = *srv.ClockIdentityVersion
+		}
+		var id ptpmsg.ClockIdentity
+		var err error
+		if version == 0 {
+			id, err = ptpmsg.ClockIdentityFromMAC(mac)
+		} else {
+			id, err = ptpmsg.ClockIdentityFromNUI(mac, clockIdentityExt)
+		}
+		if err != nil {
+			return nil, configErrorf("cannot derive ptp.clockIdentity from the MAC address of interface %s (%v); set ptp.clockIdentity", cfg.PHC.Interface, err)
+		}
+		inst.ClockIdentity = id
 	}
 	txTimeout, reason := defaultTxTimestampTimeout, "default"
 	if srv.TxTimestampTimeout != nil {

@@ -655,7 +655,7 @@ egressLatency = 180
 	const minimal = "[phc]\ninterface = \"eth0\"\n[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n"
 	minimalSettings := &ptpServerSettings{
 		Instance: ptp.Config{
-			ClockIdentity:       ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff},
+			ClockIdentity:       ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 'S', 'P'},
 			Priority1:           128,
 			Priority2:           128,
 			PTPMinorVersion:     1,
@@ -665,6 +665,12 @@ egressLatency = 180
 		PTPMinorVersionReason:    "default",
 		TxTimestampTimeoutReason: "default",
 	}
+	withID := func(s *ptpServerSettings, minor uint8, minorReason string, id ptpmsg.ClockIdentity) *ptpServerSettings {
+		c := *s
+		c.Instance.PTPMinorVersion, c.PTPMinorVersionReason, c.Instance.ClockIdentity = minor, minorReason, id
+		return &c
+	}
+	id2008 := ptpmsg.ClockIdentity{0xaa, 0xbb, 0xcc, 0xff, 0xfe, 0xdd, 0xee, 0xff}
 	sdoSettings := *minimalSettings
 	sdoSettings.Instance.DomainNumber, sdoSettings.Instance.MajorSdoID, sdoSettings.Instance.MinorSdoID = 130, 3, 2
 	const sdo = "[ptp]\ndomainNumber = 130\nmajorSdoId = 3\nminorSdoId = 2\n"
@@ -701,6 +707,18 @@ egressLatency = 180
 			toml:   "[phc]\ninterface = \"eth0\"\n[ptp]\nclockIdentity = \"000000.0000.000000\"\nserver.udsAddress = \"/var/run/ptp4l\"\n",
 			expect: minimalSettings,
 		},
+		{name: "clockIdentityVersion 0", toml: minimal + "clockIdentityVersion = 0\n", expect: withID(minimalSettings, 1, "default", id2008)},
+		{
+			name:   "PTPv2.0 derives a 1588-2008 clockIdentity",
+			toml:   minimal + "ptpMinorVersion = 0\n",
+			expect: withID(minimalSettings, 0, "configured", id2008),
+		},
+		{
+			name:   "clockIdentityVersion 1 with PTPv2.0",
+			toml:   minimal + "ptpMinorVersion = 0\nclockIdentityVersion = 1\n",
+			expect: withID(minimalSettings, 0, "configured", minimalSettings.Instance.ClockIdentity),
+		},
+		{name: "clockIdentityVersion 2", toml: minimal + "clockIdentityVersion = 2\n", expectErr: true},
 		{name: "missing interface", toml: "[ptp.server]\nudsAddress = \"/var/run/ptp4l\"\n", expectErr: true},
 		{name: "missing udsAddress", toml: "[phc]\ninterface = \"eth0\"\n", expectErr: true},
 		{name: "ptp4l and server", toml: minimal + "[ptp]\nptp4l.udsAddress = \"/var/run/ptp4l\"\n", expectErr: true},

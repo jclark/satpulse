@@ -235,11 +235,12 @@ The `ptp` table holds clock-level (`defaultDS`) PTP settings and the server sele
    If specified, this is used to compute `offsetScaledLogVariance`.
 * `priority1` - the PTP `priority1` advertised in Announce messages by SatPulse's PTP server (0–255, default 128). Cannot be used with `ptp4l.udsAddress`.
 * `priority2` - the PTP `priority2` advertised in Announce messages by SatPulse's PTP server (0–255, default 128). Cannot be used with `ptp4l.udsAddress`.
-* `clockIdentity` - the 8-byte PTP clock identity used by SatPulse's PTP server in the format linuxptp uses (e.g. `"001122.fffe.334455"`). When omitted or `"000000.0000.000000"`, derived from the `[phc]` interface MAC address, as linuxptp does (MAC `00:11:22:33:44:55` gives `001122.fffe.334455`). Cannot be used with `ptp4l.udsAddress`.
+* `clockIdentity` - the 8-byte PTP clock identity used by SatPulse's PTP server in the format linuxptp uses (e.g. `"001122.fffe.334455"`). When omitted or `"000000.0000.000000"`, derived from the `[phc]` interface MAC address as `server.clockIdentityVersion` specifies. Cannot be used with `ptp4l.udsAddress`.
 
 The `[ptp.server]` sub-table holds port-level (`portDS`, `timestampCorrectionPortDS`) and server settings for SatPulse's PTP server. Their values are checked whenever the configuration is loaded:
 
 * `ptpMinorVersion` - PTPv2 minor version to send: `0` (PTPv2.0, header version `0x02` with IEEE 1588-2008 `controlField` values, matching linuxptp 3.1.1 and required by the Windows PTP client and CM4/CM5 BCM54210PE PHY) or `1` (PTPv2.1, header version `0x12` with `controlField` 0, matching linuxptp 4.x). When omitted, defaults to `0` on hardware known not to timestamp PTPv2.1 (CM4/CM5) and `1` otherwise.
+* `clockIdentityVersion` - how the clock identity is derived from the MAC address when `ptp.clockIdentity` is not set: `0` (IEEE 1588-2008, as linuxptp does: MAC `00:11:22:33:44:55` gives `001122.fffe.334455`) or `1` (IEEE 1588-2019: the six octets of the MAC address followed by 0x53 0x50). When omitted, defaults to `ptpMinorVersion`.
 * `logSyncInterval` - log base 2 of the Sync interval in seconds (default `0`, i.e. 1 s).
 * `logAnnounceInterval` - log base 2 of the Announce interval in seconds (default `1`, i.e. 2 s).
 * `logMinDelayReqInterval` - log base 2 of the minimum Delay_Req interval advertised in Delay_Resp messages (default `0`, i.e. 1 s).

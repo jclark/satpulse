@@ -59,8 +59,8 @@ func ParseClockIdentity(s string) (ClockIdentity, error) {
 }
 
 // ClockIdentityFromMAC derives a PTP ClockIdentity from an EUI-48 (6-byte) or
-// EUI-64 (8-byte) MAC address. For EUI-48 a:b:c:d:e:f, this produces
-// a:b:c:ff:fe:d:e:f, matching linuxptp.
+// EUI-64 (8-byte) MAC address as IEEE 1588-2008 specifies. For EUI-48
+// a:b:c:d:e:f, this produces a:b:c:ff:fe:d:e:f, matching linuxptp.
 func ClockIdentityFromMAC(mac []byte) (ClockIdentity, error) {
 	var id ClockIdentity
 	switch len(mac) {
@@ -68,6 +68,25 @@ func ClockIdentityFromMAC(mac []byte) (ClockIdentity, error) {
 		id[0], id[1], id[2] = mac[0], mac[1], mac[2]
 		id[3], id[4] = 0xff, 0xfe
 		id[5], id[6], id[7] = mac[3], mac[4], mac[5]
+		return id, nil
+	case 8:
+		copy(id[:], mac)
+		return id, nil
+	default:
+		return id, fmt.Errorf("invalid MAC address length %d", len(mac))
+	}
+}
+
+// ClockIdentityFromNUI derives a PTP ClockIdentity from a 6-byte or 8-byte
+// MAC address as IEEE 1588-2019 specifies. A 6-byte NUI-48 is followed by
+// the 2 octets of ext, which the implementer chooses so that the identity is
+// unique; an 8-byte NUI-64 is used as it is.
+func ClockIdentityFromNUI(mac []byte, ext [2]byte) (ClockIdentity, error) {
+	var id ClockIdentity
+	switch len(mac) {
+	case 6:
+		copy(id[:], mac)
+		id[6], id[7] = ext[0], ext[1]
 		return id, nil
 	case 8:
 		copy(id[:], mac)

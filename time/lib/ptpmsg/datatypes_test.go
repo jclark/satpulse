@@ -185,19 +185,30 @@ func TestAdevToOffsetScaledLogVariance(t *testing.T) {
 }
 
 func TestClockIdentityFromMAC(t *testing.T) {
+	ext := [2]byte{0x53, 0x50}
 	tests := []struct {
 		name      string
+		nui       bool
 		mac       []byte
 		expect    ClockIdentity
 		expectErr bool
 	}{
-		{"EUI-48", []byte{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33}, ClockIdentity{0xdc, 0xa6, 0x32, 0xff, 0xfe, 0x11, 0x22, 0x33}, false},
-		{"EUI-64", []byte{1, 2, 3, 4, 5, 6, 7, 8}, ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, false},
-		{"bad length", []byte{1, 2, 3}, ClockIdentity{}, true},
+		{"EUI-48", false, []byte{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33}, ClockIdentity{0xdc, 0xa6, 0x32, 0xff, 0xfe, 0x11, 0x22, 0x33}, false},
+		{"EUI-64", false, []byte{1, 2, 3, 4, 5, 6, 7, 8}, ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, false},
+		{"bad length", false, []byte{1, 2, 3}, ClockIdentity{}, true},
+		{"NUI-48", true, []byte{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33}, ClockIdentity{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33, 0x53, 0x50}, false},
+		{"NUI-64", true, []byte{1, 2, 3, 4, 5, 6, 7, 8}, ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, false},
+		{"NUI bad length", true, []byte{1, 2, 3}, ClockIdentity{}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ClockIdentityFromMAC(tc.mac)
+			var got ClockIdentity
+			var err error
+			if tc.nui {
+				got, err = ClockIdentityFromNUI(tc.mac, ext)
+			} else {
+				got, err = ClockIdentityFromMAC(tc.mac)
+			}
 			if tc.expectErr {
 				if err == nil {
 					t.Fatalf("expected error")
