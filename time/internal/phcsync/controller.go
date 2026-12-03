@@ -126,7 +126,7 @@ type Controller struct {
 	clock         Clock
 	timeMsgBuffer TimeMsgBuffer
 	observer      Observer
-	gm            *ptpgm.Updater
+	gm            *ptpgm.Grandmaster
 	cfg           Config
 	leapSecond    ptime.LeapSecond
 	pt            PulseType // discovered/working, mutable
@@ -172,7 +172,7 @@ type sampleProcessor interface {
 func NewController(
 	clock Clock,
 	observer Observer,
-	gm *ptpgm.Updater,
+	gm *ptpgm.Grandmaster,
 	cfg Config,
 	leapSecond ptime.LeapSecond,
 	edgesPerPulse int,

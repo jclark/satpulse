@@ -280,8 +280,8 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 	}
 
 	var (
-		gm         *ptpgm.Updater
-		gmUpdateCh <-chan ptpgm.UpdateRequest
+		gm         *ptpgm.Grandmaster
+		gmUpdateCh <-chan ptpgm.GrandmasterUpdateRequest
 		pmcClient  *pmc.Client
 	)
 	// The PHC sync controller owns gm.Close(), which in turn shuts down the
@@ -295,7 +295,7 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 		if err != nil {
 			return err
 		}
-		gm, gmUpdateCh = ptpgm.NewUpdater(ptpgm.Config{
+		gm, gmUpdateCh = ptpgm.NewGrandmaster(ptpgm.Config{
 			InSyncClockQuality: cq,
 		})
 	}
@@ -393,7 +393,7 @@ func NewDispatcher(
 	pktProcs map[gpsprot.Tag]gpsprot.PacketProcessor,
 	clk *ts.Clock,
 	cfg *Config,
-	gm *ptpgm.Updater,
+	gm *ptpgm.Grandmaster,
 	rc *refclock.ProxyRefClock,
 	shm *ntpshm.Writer,
 	ppsGen *pps.Generator,

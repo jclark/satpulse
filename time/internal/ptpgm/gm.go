@@ -14,27 +14,22 @@ type Config struct {
 	InSyncClockQuality ptpmsg.ClockQuality
 }
 
-// UpdateRequest asks a worker such as PTP4LWorker to send props to the
-// PTP instance acting as grandmaster, and to reply on resp.
-type UpdateRequest struct {
-	props Props
-	resp  chan<- Props
+type GrandmasterUpdateRequest struct {
+	props GrandmasterProps
+	resp  chan<- GrandmasterProps
 }
 
-// Updater tracks the properties the grandmaster should advertise and sends
-// them, with retries, through a worker that updates the grandmaster.
-type Updater struct {
-	target               Props
-	lastAttempt          *Props
+type Grandmaster struct {
+	target               GrandmasterProps
+	lastAttempt          *GrandmasterProps
 	lastAttemptConfirmed bool
-	respCh               chan Props           // maybe nil
-	updateCh             chan<- UpdateRequest // never nil
+	respCh               chan GrandmasterProps           // maybe nil
+	updateCh             chan<- GrandmasterUpdateRequest // never nil
 	clockQual            ptpmsg.ClockQuality
 	nextRetry            time.Time
 }
 
-// Props holds the properties the grandmaster should advertise.
-type Props struct {
+type GrandmasterProps struct {
 	ptime.LeapSecondState
 	ptpmsg.ClockQuality
 	TimeFlags ptpmsg.TimeFlags
@@ -60,123 +55,123 @@ func (s SyncState) String() string {
 	}
 }
 
-// NewUpdater creates a new Updater with the given configuration.
-func NewUpdater(cfg Config) (*Updater, <-chan UpdateRequest) {
-	updateCh := make(chan UpdateRequest, 1)
-	u := &Updater{
+// NewGrandmaster creates a new Grandmaster with the given configuration.
+func NewGrandmaster(cfg Config) (*Grandmaster, <-chan GrandmasterUpdateRequest) {
+	updateCh := make(chan GrandmasterUpdateRequest, 1)
+	gm := &Grandmaster{
 		updateCh:  updateCh,
 		clockQual: cfg.InSyncClockQuality,
 	}
-	u.SetClockSync(NoSync)
-	return u, updateCh
+	gm.SetClockSync(NoSync)
+	return gm, updateCh
 }
 
 // Close sends the current target after any older update and closes the worker channel.
-func (u *Updater) Close() {
-	if u.respCh != nil && u.lastAttempt != nil && u.target == *u.lastAttempt {
-		close(u.updateCh)
+func (gm *Grandmaster) Close() {
+	if gm.respCh != nil && gm.lastAttempt != nil && gm.target == *gm.lastAttempt {
+		close(gm.updateCh)
 		return
 	}
-	if u.respCh != nil {
-		u.waitResponse()
+	if gm.respCh != nil {
+		gm.waitResponse()
 	}
-	if u.needsUpdate() {
-		u.send()
+	if gm.needsUpdate() {
+		gm.send()
 	}
-	close(u.updateCh)
+	close(gm.updateCh)
 }
 
 // Update sets the target properties and sends them unless a request is in
 // flight or the target matches the last attempt. A NoSync target is not sent
 // before the first InSync one. A target that is not sent now is sent by a
 // later Update or Retry.
-func (u *Updater) Update(state SyncState, leap ptime.LeapSecondState) {
-	u.target.LeapSecondState = leap
-	u.SetClockSync(state)
-	u.handleResponse()
-	if u.respCh != nil {
+func (gm *Grandmaster) Update(state SyncState, leap ptime.LeapSecondState) {
+	gm.target.LeapSecondState = leap
+	gm.SetClockSync(state)
+	gm.handleResponse()
+	if gm.respCh != nil {
 		return
 	}
-	if u.lastAttempt == nil {
+	if gm.lastAttempt == nil {
 		if state == NoSync {
 			return
 		}
-	} else if u.target == *u.lastAttempt {
+	} else if gm.target == *gm.lastAttempt {
 		return
 	}
-	u.send()
+	gm.send()
 }
 
 // RetryDue reports whether it is time to retry updating the grandmaster.
-func (u *Updater) RetryDue(now time.Time) bool {
-	u.handleResponse()
-	if u.respCh != nil || !u.needsUpdate() {
+func (gm *Grandmaster) RetryDue(now time.Time) bool {
+	gm.handleResponse()
+	if gm.respCh != nil || !gm.needsUpdate() {
 		return false
 	}
-	if u.target != *u.lastAttempt {
+	if gm.target != *gm.lastAttempt {
 		return true
 	}
-	if u.nextRetry.IsZero() {
-		u.nextRetry = now.Add(updateRetryInterval)
+	if gm.nextRetry.IsZero() {
+		gm.nextRetry = now.Add(updateRetryInterval)
 		return false
 	}
-	if now.Before(u.nextRetry) {
+	if now.Before(gm.nextRetry) {
 		return false
 	}
 	return true
 }
 
 // Retry sends the current target after RetryDue reports that it is due.
-func (u *Updater) Retry() {
-	if u.respCh == nil && u.needsUpdate() {
-		u.send()
+func (gm *Grandmaster) Retry() {
+	if gm.respCh == nil && gm.needsUpdate() {
+		gm.send()
 	}
 }
 
-func (u *Updater) needsUpdate() bool {
-	return u.lastAttempt != nil &&
-		(u.target != *u.lastAttempt || !u.lastAttemptConfirmed)
+func (gm *Grandmaster) needsUpdate() bool {
+	return gm.lastAttempt != nil &&
+		(gm.target != *gm.lastAttempt || !gm.lastAttemptConfirmed)
 }
 
-func (u *Updater) send() {
-	respCh := make(chan Props, 1)
-	props := u.target
+func (gm *Grandmaster) send() {
+	respCh := make(chan GrandmasterProps, 1)
+	props := gm.target
 	select {
-	case u.updateCh <- UpdateRequest{props: props, resp: respCh}:
+	case gm.updateCh <- GrandmasterUpdateRequest{props: props, resp: respCh}:
 	default:
 		// callers only send once the previous response has been collected
 		panic("grandmaster update channel full")
 	}
-	u.lastAttempt = &props
-	u.lastAttemptConfirmed = false
-	u.respCh = respCh
-	u.nextRetry = time.Time{}
+	gm.lastAttempt = &props
+	gm.lastAttemptConfirmed = false
+	gm.respCh = respCh
+	gm.nextRetry = time.Time{}
 }
 
-func (u *Updater) waitResponse() {
-	_, u.lastAttemptConfirmed = <-u.respCh
-	u.respCh = nil
+func (gm *Grandmaster) waitResponse() {
+	_, gm.lastAttemptConfirmed = <-gm.respCh
+	gm.respCh = nil
 }
 
-func (u *Updater) handleResponse() {
-	if u.respCh == nil {
+func (gm *Grandmaster) handleResponse() {
+	if gm.respCh == nil {
 		return
 	}
 	select {
-	case _, ok := <-u.respCh:
-		u.lastAttemptConfirmed = ok
-		u.respCh = nil
+	case _, ok := <-gm.respCh:
+		gm.lastAttemptConfirmed = ok
+		gm.respCh = nil
 	default:
 	}
 }
 
 // SetClockSync sets the target clock quality and time flags for syncState,
 // keeping the target's leap second state.
-func (u *Updater) SetClockSync(syncState SyncState) {
-	u.target.SetClock(u.clockQuality(syncState))
-	u.target.TimeFlags = ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | leapFlags(u.target.LeapTonight)
+func (gm *Grandmaster) SetClockSync(syncState SyncState) {
+	gm.target.SetClock(gm.clockQuality(syncState))
+	gm.target.TimeFlags = ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | leapFlags(gm.target.LeapTonight)
 	if syncState == InSync {
-		u.target.TimeFlags |= ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
+		gm.target.TimeFlags |= ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	}
 }
 
@@ -186,18 +181,18 @@ var noSyncClockQuality = ptpmsg.ClockQuality{
 	OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 }
 
-func (u *Updater) clockQuality(syncState SyncState) ptpmsg.ClockQuality {
+func (gm *Grandmaster) clockQuality(syncState SyncState) ptpmsg.ClockQuality {
 	if syncState == InSync {
-		return u.clockQual
+		return gm.clockQual
 	}
 	return noSyncClockQuality
 }
 
-func (props *Props) SetClock(cq ptpmsg.ClockQuality) {
+func (props *GrandmasterProps) SetClock(cq ptpmsg.ClockQuality) {
 	props.ClockQuality = cq
 }
 
-func (props *Props) Settings() pmc.GrandmasterSettings {
+func (props *GrandmasterProps) Settings() pmc.GrandmasterSettings {
 	return pmc.GrandmasterSettings{
 		ClockQuality: props.ClockQuality,
 		UTCOffset:    props.UTCOffset,
