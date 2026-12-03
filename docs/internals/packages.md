@@ -224,6 +224,8 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/ptpgm` manages the PTP grandmaster state and synchronization status as seen by ptp4l. It provides a worker goroutine that sends updates to ptp4l via the PTP management protocol.
 
+`time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers. It sends through a `time/lib/sockts` connection.
+
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 
 `time/internal/syncsim` provides a discrete-event simulator for testing the phcsync controller with configurable error models for GPS PPS timing and PHC oscillator characteristics. It generates synthetic pulses, messages, and ticks under various fault conditions and measures controller performance.
@@ -251,6 +253,8 @@ These packages are reusable libraries for time synchronization. They are in the 
 `time/lib/ptpmsg` defines IEEE 1588 data types and the common PTP message header.
 
 `time/lib/pmc` implements a PTP management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
+
+`time/lib/sockts` uses Linux hardware packet timestamping to send and receive UDP datagrams with their hardware timestamps.
 
 `time/lib/ifwait` uses the Linux kernel's netlink subsystem to wait for changes in a network interface's status.
 
