@@ -31,3 +31,17 @@ IEEE 1588-2019 requires these values to be traceable to a primary reference that
 The server takes them from the authorities that define UTC, not from the GNSS receiver:
 leap seconds end on 20 May 2027 (CGPM Resolution 5, 2026), and IERS Bulletin C has announced none at the end of 2026,
 so TAI - UTC stays at 37 s.
+
+## Firewall
+
+The server receives Delay_Req messages from clients on UDP port 319.
+If a firewall blocks that port, clients cannot measure the path delay and never synchronize.
+
+On Fedora, firewalld blocks it unless the `ptp` service is allowed:
+
+```
+sudo firewall-cmd --permanent --add-service=ptp
+sudo firewall-cmd --reload
+```
+
+The `ptp` service opens UDP ports 319 and 320.
