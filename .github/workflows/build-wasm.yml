@@ -24,7 +24,7 @@ jobs:
       env:
         GOOS: js
         GOARCH: wasm
-      run: PATH="$PATH:$(go env GOROOT)/lib/wasm" go test ./gps/...
+      run: go test -exec "$PWD/cmd/satpulsewbwasm/testexec/go_js_wasm_exec" ./gps/...
 
     - name: Compile browser shell
       env:
