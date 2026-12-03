@@ -534,7 +534,34 @@ func (cfg *Config) validatePTPServer() error {
 	if cfg.PTP.Server.UDSAddress == "" {
 		return configErrorf("ptp.server.udsAddress must be specified in PTP server mode")
 	}
+	if id := cfg.PTP.ClockIdentity; id != nil && *id == ptpmsg.AnyClockIdentity() {
+		return configErrorf("ptp.clockIdentity %s is reserved to designate all PTP Instances", id)
+	}
+	return cfg.PTP.checkSdoIDDomain()
+}
+
+// checkSdoIDDomain checks that the sdoId (majorSdoId and minorSdoId) and
+// domainNumber are a combination that IEEE 1588-2019 Table 2 permits for PTP
+// over UDP; the others are reserved or for other uses.
+func (cfg *PTPConfig) checkSdoIDDomain() error {
+	sdoID := cfg.sdoID()
+	if sdoID == 0 {
+		if cfg.DomainNumber > 127 {
+			return configErrorf("ptp.domainNumber must be between 0 and 127 when majorSdoId and minorSdoId are 0, got %d", cfg.DomainNumber)
+		}
+		return nil
+	}
+	if sdoID != 0x100 && (sdoID < 0x300 || sdoID > 0xffe) {
+		return configErrorf("sdoId 0x%03x (ptp.majorSdoId %d, ptp.minorSdoId %d) is reserved or not permitted for PTP over UDP", sdoID, cfg.MajorSdoID, cfg.MinorSdoID)
+	}
+	if cfg.DomainNumber < 128 || cfg.DomainNumber > 239 {
+		return configErrorf("ptp.domainNumber must be between 128 and 239 with sdoId 0x%03x, got %d", sdoID, cfg.DomainNumber)
+	}
 	return nil
+}
+
+func (cfg *PTPConfig) sdoID() uint16 {
+	return uint16(cfg.MajorSdoID)<<8 | uint16(cfg.MinorSdoID)
 }
 
 // ptpServerSettings holds the settings server mode runs with, after
@@ -587,6 +614,11 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 		inst.PTPMinorVersion, res.PTPMinorVersionReason = 0, "hardware does not timestamp PTPv2.1"
 	} else {
 		inst.PTPMinorVersion, res.PTPMinorVersionReason = 1, "default"
+	}
+	// In PTPv2.0 the majorSdoId nibble was transportSpecific and the
+	// minorSdoId octet was reserved.
+	if inst.PTPMinorVersion == 0 && pc.sdoID() != 0 {
+		return nil, configErrorf("ptp.majorSdoId and ptp.minorSdoId must be 0 with PTPv2.0 (ptp.server.ptpMinorVersion 0: %s)", res.PTPMinorVersionReason)
 	}
 	txTimeout, reason := defaultTxTimestampTimeout, "default"
 	if srv.TxTimestampTimeout != nil {

@@ -436,7 +436,10 @@
         },
         "clockIdentity": {
           "type": "string",
-          "pattern": "^[0-9a-fA-F]{6}\\.[0-9a-fA-F]{4}\\.[0-9a-fA-F]{6}$"
+          "pattern": "^[0-9a-fA-F]{6}\\.[0-9a-fA-F]{4}\\.[0-9a-fA-F]{6}$",
+          "not": {
+            "pattern": "^[fF]{6}\\.[fF]{4}\\.[fF]{6}$"
+          }
         },
         "ptp4l": {
           "type": "object",

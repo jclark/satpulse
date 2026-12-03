@@ -622,8 +622,6 @@ pin = 0
 verbose = true
 [ptp]
 domainNumber = 24
-majorSdoId = 1
-minorSdoId = 2
 priority1 = 64
 priority2 = 100
 clockIdentity = "001122.fffe.334455"
@@ -640,8 +638,6 @@ egressLatency = 180
 			Instance: ptp.Config{
 				ClockIdentity:          ptpmsg.ClockIdentity{0x00, 0x11, 0x22, 0xff, 0xfe, 0x33, 0x44, 0x55},
 				DomainNumber:           24,
-				MajorSdoID:             1,
-				MinorSdoID:             2,
 				Priority1:              64,
 				Priority2:              100,
 				PTPMinorVersion:        minor,
@@ -669,6 +665,9 @@ egressLatency = 180
 		PTPMinorVersionReason:    "default",
 		TxTimestampTimeoutReason: "default",
 	}
+	sdoSettings := *minimalSettings
+	sdoSettings.Instance.DomainNumber, sdoSettings.Instance.MajorSdoID, sdoSettings.Instance.MinorSdoID = 130, 3, 2
+	const sdo = "[ptp]\ndomainNumber = 130\nmajorSdoId = 3\nminorSdoId = 2\n"
 	const cm4Flags = phc.DriverNoPTPv21 | phc.DriverSlowTxTS
 	mac := []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -707,6 +706,14 @@ egressLatency = 180
 		{name: "ptp4l and server", toml: minimal + "[ptp]\nptp4l.udsAddress = \"/var/run/ptp4l\"\n", expectErr: true},
 		{name: "ptpMinorVersion 2", toml: minimal + "ptpMinorVersion = 2\n", expectErr: true},
 		{name: "majorSdoId 16", toml: minimal + "[ptp]\nmajorSdoId = 16\n", expectErr: true},
+		{name: "sdoId 0x302", toml: minimal + sdo, expect: &sdoSettings},
+		{name: "sdoId 0x302 in PTPv2.0", toml: minimal + "ptpMinorVersion = 0\n" + sdo, expectErr: true},
+		{name: "sdoId 0x302 on CM4/CM5", toml: minimal + sdo, flags: cm4Flags, expectErr: true},
+		{name: "sdoId 0 with domainNumber 128", toml: minimal + "[ptp]\ndomainNumber = 128\n", expectErr: true},
+		{name: "sdoId 0x100 with domainNumber 240", toml: minimal + "[ptp]\ndomainNumber = 240\nmajorSdoId = 1\n", expectErr: true},
+		{name: "sdoId 0x102", toml: minimal + "[ptp]\ndomainNumber = 130\nmajorSdoId = 1\nminorSdoId = 2\n", expectErr: true},
+		{name: "sdoId 0x200", toml: minimal + "[ptp]\ndomainNumber = 130\nmajorSdoId = 2\n", expectErr: true},
+		{name: "all-ones clockIdentity", toml: minimal + "[ptp]\nclockIdentity = \"ffffff.ffff.ffffff\"\n", expectErr: true},
 		{name: "txTimestampTimeout not below sync interval", toml: minimal + "logSyncInterval = -2\ntxTimestampTimeout = 0.25\n", expectErr: true},
 		{name: "CM4/CM5 default timeout not below sync interval", toml: minimal + "logSyncInterval = -4\n", flags: cm4Flags, expectErr: true},
 	}
