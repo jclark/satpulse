@@ -243,9 +243,9 @@ The `[ptp.server]` sub-table holds port-level (`portDS`, `timestampCorrectionPor
 * `logSyncInterval` - log base 2 of the Sync interval in seconds (default `0`, i.e. 1 s).
 * `logAnnounceInterval` - log base 2 of the Announce interval in seconds (default `1`, i.e. 2 s).
 * `logMinDelayReqInterval` - log base 2 of the minimum Delay_Req interval advertised in Delay_Resp messages (default `0`, i.e. 1 s).
-* `txTimestampTimeout` - maximum time in seconds to wait for a hardware TX timestamp after sending a Sync message (float). Must be positive and shorter than the Sync interval. Defaults to `0.1` on hardware with slow MDIO TX timestamps (CM4/CM5) and `0.01` otherwise.
-* `ingressLatency` - RX timestamp latency in nanoseconds, subtracted from hardware RX timestamps (default `0`).
-* `egressLatency` - TX timestamp latency in nanoseconds, added to hardware TX timestamps (default `0`).
+* `txTimestampTimeout` - maximum time in seconds to wait for a hardware TX timestamp after sending a Sync message (float). Must be positive and shorter than the Sync interval. Defaults to `0.1` on hardware with slow MDIO TX timestamps (CM4/CM5) and `0.01` otherwise, so a Sync interval no longer than the default needs a shorter `txTimestampTimeout` set explicitly.
+* `ingressLatency` - RX timestamp latency in nanoseconds, subtracted from hardware RX timestamps, between -10000000 and 10000000 (default `0`).
+* `egressLatency` - TX timestamp latency in nanoseconds, added to hardware TX timestamps, between -10000000 and 10000000 (default `0`).
 
 Example using SatPulse's PTP server:
 

@@ -298,14 +298,17 @@ func (inst *Instance) GrandmasterSettings() pmc.GrandmasterSettings {
 // flags are not taken from a SET: the stored settings always have an offset
 // of 37 s, valid, and no leap second, so a GET shows what Announce sends.
 // changed reports whether a SET changed the settings. An error means that
-// req is malformed. As with ptp4l, a message whose target clockIdentity is
-// neither inst's nor the wildcard is ignored.
+// req is malformed. As with ptp4l, a message for another domain, or whose
+// target clockIdentity is neither inst's nor the wildcard, is ignored.
 func (inst *Instance) Management(req []byte) (reply []byte, changed bool, err error) {
 	prefix, mid, err := pmc.UnmarshalMgmtPrefix(req)
 	if err != nil {
 		return nil, false, err
 	}
 	if prefix.ActionField == pmc.ActionResponse || prefix.ActionField == pmc.ActionAcknowledge {
+		return nil, false, nil
+	}
+	if prefix.DomainNumber != inst.cfg.DomainNumber {
 		return nil, false, nil
 	}
 	if target := prefix.TargetPortIdentity.ClockIdentity; target != ptpmsg.AnyClockIdentity() && target != inst.cfg.ClockIdentity {

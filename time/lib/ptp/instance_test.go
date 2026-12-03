@@ -285,6 +285,7 @@ func TestSchedule(t *testing.T) {
 func mgmtRequest(t *testing.T, msg pmc.MgmtMsg, action pmc.Action, padLen int) []byte {
 	p := msg.Prefix()
 	p.ActionField = action
+	p.DomainNumber = 2
 	p.SequenceID = 9
 	p.SourcePortIdentity = testClientID
 	data, err := msg.MarshalBinary()
@@ -383,6 +384,10 @@ func TestManagement(t *testing.T) {
 			req:  mgmtRequest(t, getGSM, pmc.ActionResponse, 0),
 		},
 		{
+			name: "SET for another domain",
+			req:  inDomain(mgmtRequest(t, pmc.NewMgmtSetMsg(InitialGrandmasterSettings()), pmc.ActionSet, 0), 24),
+		},
+		{
 			name: "SET for another clock",
 			req:  targeted(mgmtRequest(t, pmc.NewMgmtSetMsg(InitialGrandmasterSettings()), pmc.ActionSet, 0), testClientID.ClockIdentity),
 		},
@@ -429,6 +434,12 @@ func TestManagement(t *testing.T) {
 // targeted returns req with its target clockIdentity set to id.
 func targeted(req []byte, id ptpmsg.ClockIdentity) []byte {
 	copy(req[ptpmsg.HeaderLength:], id[:])
+	return req
+}
+
+// inDomain returns req with its domainNumber set to d.
+func inDomain(req []byte, d uint8) []byte {
+	req[4] = d
 	return req
 }
 

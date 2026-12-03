@@ -44,7 +44,14 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 	}
 	defer w.Close()
 	if cfg.PHC.Wait {
-		if err := ts.WaitIface(ctx, lg, w, nil, "does not exist", ifaceExistTimeout); err != nil {
+		// Wait for the interface to be up, as ts.OpenClock does: until then
+		// a CM4 or CM5 MAC has not attached its PHY, whose ID decides the
+		// driver flags.
+		err := ts.WaitIface(ctx, lg, w, nil, "does not exist", ifaceExistTimeout)
+		if err == nil {
+			err = ts.WaitIface(ctx, lg, w, func(flags net.Flags) bool { return flags&net.FlagUp != 0 }, "is down", 0)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -114,6 +121,9 @@ func serveNet(ctx context.Context, lg *slog.Logger, w *ifwait.IfWaiter, netCh ch
 			}
 			return err
 		}
+		// Watch for loss of carrier from now, so that a flap while the
+		// sockets and hardware timestamping are being set up is not missed.
+		lost := w.SetCond(noCarrier)
 		n, err := openNet(ifname)
 		if err != nil {
 			if first {
@@ -137,7 +147,7 @@ func serveNet(ctx context.Context, lg *slog.Logger, w *ifwait.IfWaiter, netCh ch
 			lg.Info("serving PTP again", "interface", ifname)
 		}
 		select {
-		case _, ok := <-w.SetCond(noCarrier):
+		case _, ok := <-lost:
 			if !ok {
 				return fmt.Errorf("watching interface %s for loss of carrier: %w", ifname, w.Err())
 			}
@@ -215,6 +225,11 @@ func closeNet(n *ptpgm.Net) {
 // symlink to it and leaves the symlink when it stops.
 func listenMgmtUDS(path string) (*net.UnixConn, error) {
 	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if target, err := os.Stat(path); err == nil {
+				fi = target
+			}
+		}
 		if fi.Mode()&(os.ModeSocket|os.ModeSymlink) == 0 {
 			return nil, fmt.Errorf("management socket path %s exists and is not a socket", path)
 		}

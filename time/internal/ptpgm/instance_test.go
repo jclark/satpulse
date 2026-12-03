@@ -279,6 +279,7 @@ func TestInstanceWorker(t *testing.T) {
 
 		getMsg := pmc.NewMgmtGetMsg(pmc.MIDGrandmasterSettings)
 		getMsg.SourcePortIdentity = testClientID
+		getMsg.DomainNumber = 2
 		getReq, err := getMsg.MarshalBinary()
 		if err != nil {
 			t.Fatal(err)

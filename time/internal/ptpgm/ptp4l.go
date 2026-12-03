@@ -35,17 +35,17 @@ func PTP4LWorker(client *pmc.Client, reqCh <-chan UpdateRequest, lg *slog.Logger
 		if err != nil {
 			if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
 				if sockOK {
-					lg.Info("the ptp4l management socket is not ready", "path", client.T.RemoteAddr)
+					lg.Info("the PTP management socket is not ready", "path", client.T.RemoteAddr)
 					sockOK = false
 				}
 			} else if errors.Is(err, os.ErrDeadlineExceeded) && sockOK {
-				lg.Info("timeout on ptp4l management socket", "path", client.T.RemoteAddr)
+				lg.Info("timeout on PTP management socket", "path", client.T.RemoteAddr)
 			} else {
 				lg.Warn("error while updating the PTP grandmaster using PTP management protocol", "err", err)
 			}
 		} else {
 			if !sockOK {
-				lg.Info("the ptp4l management socket has become ready", "path", client.T.RemoteAddr)
+				lg.Info("the PTP management socket has become ready", "path", client.T.RemoteAddr)
 				sockOK = true
 			}
 			lg.Info("successfully updated the grandmaster using the PTP managment protocol", "clockClass", props.ClockClass, "clockAccuracy", props.ClockAccuracy,

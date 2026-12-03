@@ -248,11 +248,11 @@ func (c *TxConn) Send(b []byte, key uint32) (uint32, error) {
 		if !errors.Is(err, unix.EINVAL) {
 			return 0, fmt.Errorf("sendmsg: %w", err)
 		}
-		if err := c.sendmsg(b, nil); err != nil {
-			return 0, fmt.Errorf("sendmsg: %w", err)
-		}
+		// Set before sending again, so that if this send fails too,
+		// ExplicitKeys tells the caller that it may have used up a key.
 		c.noExplicit = true
-	} else if err := c.sendmsg(b, nil); err != nil {
+	}
+	if err := c.sendmsg(b, nil); err != nil {
 		return 0, fmt.Errorf("sendmsg: %w", err)
 	}
 	key = c.nextKey

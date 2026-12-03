@@ -484,11 +484,15 @@
             },
             "ingressLatency": {
               "type": "integer",
-              "default": 0
+              "default": 0,
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "egressLatency": {
               "type": "integer",
-              "default": 0
+              "default": 0,
+              "minimum": -10000000,
+              "maximum": 10000000
             }
           }
         }
