@@ -204,10 +204,13 @@ func (inst *Instance) SyncFailed(seq uint16) {
 // and nothing for any other message. A Delay_Req from inst's own port
 // identity, which can come only from a duplicate clockIdentity or a
 // reflecting network, is ignored, as for a message the port itself sent.
+// A Delay_Req with the unicastFlag set is ignored, as IEEE 1588-2019
+// requires of a port that cannot send a unicast Delay_Resp.
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output {
 	var out Output
 	req, err := ptpmsg.UnmarshalDelayReq(b)
-	if err != nil || !inst.matchDomain(&req.Header) || req.SourcePortIdentity == inst.sourcePort() {
+	if err != nil || !inst.matchDomain(&req.Header) || req.SourcePortIdentity == inst.sourcePort() ||
+		req.FlagField&ptpmsg.FlagUnicast != 0 {
 		return out
 	}
 	out.General = append(out.General, inst.buildDelayResp(req, rxTS))

@@ -38,6 +38,12 @@ func delayReq(domain uint8) []byte {
 	return delayReqFrom(domain, testClientID)
 }
 
+// unicast returns msg with the unicastFlag set.
+func unicast(msg []byte) []byte {
+	msg[6] |= byte(ptpmsg.FlagUnicast >> 8)
+	return msg
+}
+
 func delayReqFrom(domain uint8, from ptpmsg.PortIdentity) []byte {
 	var req ptpmsg.DelayReqMsg
 	req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
@@ -61,6 +67,7 @@ func TestEventMessage(t *testing.T) {
 		{"PTPv2.1", 1, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x12, 0)}},
 		{"other domain", 1, delayReq(3), nil},
 		{"own port identity", 1, delayReqFrom(2, testPort), nil},
+		{"unicast", 1, unicast(delayReq(2)), nil},
 		{"not Delay_Req", 1, sync, nil},
 		{"too short", 1, delayReq(2)[:40], nil},
 	}
