@@ -105,6 +105,7 @@ var descriptions = []struct {
 	{"gps", "configure a GPS device"},
 	{"serial", "examine serial ports"},
 	{"sdp", "control software-defined pins on PTP hardware clocks"},
+	{"ptp", "check packet hardware timestamping on a network interface"},
 	{"syncsim", "run clock synchronization simulation"},
 	{"ubxsim", "run u-blox receiver simulation"},
 	{"convobs", "convert raw and JSON observations"},
