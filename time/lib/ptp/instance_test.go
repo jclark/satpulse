@@ -427,6 +427,11 @@ func TestTimingMetadata(t *testing.T) {
 		OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 	}
 	noSync := TimingMetadata{ClockQuality: lostQuality, TimeSource: ptpmsg.TimeSourceGNSS}
+	holdover := TimingMetadata{
+		ClockQuality:       ptpmsg.ClockQuality{ClockClass: ptpmsg.ClockClassHoldover, ClockAccuracy: ptpmsg.ClockAccuracyUnknown, OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown},
+		FrequencyTraceable: true,
+		TimeSource:         ptpmsg.TimeSourceGNSS,
+	}
 	untraceable := ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale
 	traceable := untraceable | ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	initial := InitialTimingMetadata()
@@ -442,9 +447,11 @@ func TestTimingMetadata(t *testing.T) {
 		{"source lost before any metadata", func() bool { inst.SourceLost(); return false }, false, initial.ClockQuality, untraceable, ptpmsg.TimeSourceInternalOscillator},
 		{"in sync", func() bool { return inst.SetTimingMetadata(inSync) }, true, inSync.ClockQuality, traceable, ptpmsg.TimeSourceGNSS},
 		{"in sync unchanged", func() bool { return inst.SetTimingMetadata(inSync) }, false, inSync.ClockQuality, traceable, ptpmsg.TimeSourceGNSS},
-		{"source lost while traceable", func() bool { inst.SourceLost(); return false }, false, lostQuality, untraceable, ptpmsg.TimeSourceGNSS},
+		{"source lost while traceable", func() bool { inst.SourceLost(); return false }, false, lostQuality, untraceable, ptpmsg.TimeSourceInternalOscillator},
 		{"in sync again", func() bool { return inst.SetTimingMetadata(inSync) }, true, inSync.ClockQuality, traceable, ptpmsg.TimeSourceGNSS},
 		{"lost sync", func() bool { return inst.SetTimingMetadata(noSync) }, true, lostQuality, untraceable, ptpmsg.TimeSourceGNSS},
+		{"holdover", func() bool { return inst.SetTimingMetadata(holdover) }, true, holdover.ClockQuality, ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | ptpmsg.FrequencyTraceable, ptpmsg.TimeSourceGNSS},
+		{"source lost in holdover", func() bool { inst.SourceLost(); return false }, false, lostQuality, untraceable, ptpmsg.TimeSourceInternalOscillator},
 	}
 	for _, tc := range tests {
 		if changed := tc.event(); changed != tc.expectChanged {

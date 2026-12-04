@@ -282,20 +282,22 @@ func (inst *Instance) SetTimingMetadata(md TimingMetadata) (changed bool) {
 	return changed
 }
 
-// SourceLost tells inst that its source of timing metadata has gone. If it
-// was advertising a traceable time, it then advertises clockClass 52, with
-// clockAccuracy and offsetScaledLogVariance unknown and no traceability.
+// SourceLost tells inst that its source of timing metadata has gone. Unless
+// it is still advertising InitialTimingMetadata, it then advertises
+// clockClass 52, with clockAccuracy and offsetScaledLogVariance unknown, an
+// internal oscillator as its time source, and no traceability.
 func (inst *Instance) SourceLost() {
-	if !inst.md.TimeTraceable {
+	if inst.md == InitialTimingMetadata() {
 		return
 	}
-	inst.md.ClockQuality = ptpmsg.ClockQuality{
-		ClockClass:              ptpmsg.ClockClassDegradedA,
-		ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
-		OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
+	inst.md = TimingMetadata{
+		ClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
+		},
+		TimeSource: ptpmsg.TimeSourceInternalOscillator,
 	}
-	inst.md.TimeTraceable = false
-	inst.md.FrequencyTraceable = false
 }
 
 func (inst *Instance) matchDomain(h *ptpmsg.Header) bool {
