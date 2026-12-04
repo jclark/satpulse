@@ -21,6 +21,10 @@ var (
 	// ErrNoTimestamp is returned when a packet or error-queue entry arrived
 	// without a raw hardware timestamp.
 	ErrNoTimestamp = errors.New("missing raw hardware timestamp")
+
+	// ErrBadTimestamp is wrapped by the error returned when a packet
+	// arrived with a timestamp control message that cannot be parsed.
+	ErrBadTimestamp = errors.New("bad hardware timestamp")
 )
 
 // RxFilter is a Linux HWTSTAMP_FILTER_* value for SIOCSHWTSTAMP.
@@ -161,6 +165,8 @@ func configureRxSocket(fd int, ifname string, ifindex int, group [4]byte) error 
 
 // Read receives one datagram and its raw hardware RX timestamp.
 // If the packet arrived without a raw hardware timestamp, ErrNoTimestamp is returned.
+// If its timestamp cannot be parsed, an error wrapping ErrBadTimestamp is
+// returned. With either, n and from describe the datagram received.
 func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err error) {
 	var oobn int
 	n, oobn, _, from, err = c.conn.ReadMsgUDPAddrPort(b, c.oob)
@@ -169,7 +175,7 @@ func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err 
 	}
 	ts, ok, err := parseRxTimestamp(c.oob[:oobn])
 	if err != nil {
-		return n, 0, from, err
+		return n, 0, from, fmt.Errorf("%w: %w", ErrBadTimestamp, err)
 	}
 	if !ok {
 		return n, 0, from, ErrNoTimestamp
