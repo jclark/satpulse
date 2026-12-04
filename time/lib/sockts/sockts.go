@@ -99,21 +99,20 @@ func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sockts.ListenRx: %w", err)
 	}
-	var ctrlErr error
 	lc := net.ListenConfig{
 		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				ctrlErr = configureRxSocket(int(fd), ifname, iface.Index, group.As4())
-			})
+			var cfgErr error
+			if err := c.Control(func(fd uintptr) {
+				cfgErr = configureRxSocket(int(fd), ifname, iface.Index, group.As4())
+			}); err != nil {
+				return err
+			}
+			return cfgErr
 		},
 	}
 	pc, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf("0.0.0.0:%d", port))
 	if err != nil {
 		return nil, fmt.Errorf("sockts.ListenRx(%s, %v:%d): %w", ifname, group, port, err)
-	}
-	if ctrlErr != nil {
-		pc.Close()
-		return nil, fmt.Errorf("sockts.ListenRx(%s, %v:%d): %w", ifname, group, port, ctrlErr)
 	}
 	return &RxConn{
 		conn: pc.(*net.UDPConn),
@@ -335,12 +334,15 @@ func DialMulticast(ifname string, localPort int, dst netip.AddrPort) (*net.UDPCo
 	if err != nil {
 		return nil, fmt.Errorf("sockts.DialMulticast: %w", err)
 	}
-	var ctrlErr error
 	d := net.Dialer{
 		Control: func(network, address string, c syscall.RawConn) error {
-			return c.Control(func(fd uintptr) {
-				ctrlErr = configureMulticastTxSocket(int(fd), ifname, iface.Index)
-			})
+			var cfgErr error
+			if err := c.Control(func(fd uintptr) {
+				cfgErr = configureMulticastTxSocket(int(fd), ifname, iface.Index)
+			}); err != nil {
+				return err
+			}
+			return cfgErr
 		},
 	}
 	if localPort > 0 {
@@ -349,10 +351,6 @@ func DialMulticast(ifname string, localPort int, dst netip.AddrPort) (*net.UDPCo
 	conn, err := d.Dial("udp4", dst.String())
 	if err != nil {
 		return nil, fmt.Errorf("sockts.DialMulticast(%s, %v): %w", ifname, dst, err)
-	}
-	if ctrlErr != nil {
-		conn.Close()
-		return nil, fmt.Errorf("sockts.DialMulticast(%s, %v): %w", ifname, dst, ctrlErr)
 	}
 	return conn.(*net.UDPConn), nil
 }
