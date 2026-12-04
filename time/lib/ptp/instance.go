@@ -254,15 +254,15 @@ func (inst *Instance) SyncNotSent(seq uint16) {
 
 // EventMessage handles a message received on the event port, with its RX
 // timestamp. It returns the Delay_Resp for a Delay_Req in inst's domain,
-// and nothing for any other message, or for any message while the port is
-// in LISTENING. A Delay_Req from inst's own port
+// and nothing for any other message, or for any message while the network
+// is down or the port is in LISTENING. A Delay_Req from inst's own port
 // identity, which can come only from a duplicate clockIdentity or a
 // reflecting network, is ignored, as for a message the port itself sent.
 // A Delay_Req with the unicastFlag set is ignored, as IEEE 1588-2019
 // requires of a port that cannot send a unicast Delay_Resp.
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output {
 	var out Output
-	if !inst.listened {
+	if !inst.up || !inst.listened {
 		return out
 	}
 	req, err := ptpmsg.UnmarshalDelayReq(b)

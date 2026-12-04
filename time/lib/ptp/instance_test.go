@@ -63,20 +63,26 @@ func TestEventMessage(t *testing.T) {
 	tests := []struct {
 		name   string
 		minor  uint8
+		down   bool // the network is down
 		msg    []byte
 		expect []ptpmsg.DelayRespMsg
 	}{
-		{"PTPv2.0", 0, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x02, ptpmsg.ControlDelayResp)}},
-		{"PTPv2.1", 1, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x12, 0)}},
-		{"other domain", 1, delayReq(3), nil},
-		{"own port identity", 1, delayReqFrom(2, testPort), nil},
-		{"unicast", 1, unicast(delayReq(2)), nil},
-		{"not Delay_Req", 1, sync, nil},
-		{"too short", 1, delayReq(2)[:40], nil},
+		{"PTPv2.0", 0, false, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x02, ptpmsg.ControlDelayResp)}},
+		{"PTPv2.1", 1, false, delayReq(2), []ptpmsg.DelayRespMsg{delayResp(0x12, 0)}},
+		{"other domain", 1, false, delayReq(3), nil},
+		{"own port identity", 1, false, delayReqFrom(2, testPort), nil},
+		{"unicast", 1, false, unicast(delayReq(2)), nil},
+		{"not Delay_Req", 1, false, sync, nil},
+		{"too short", 1, false, delayReq(2)[:40], nil},
+		{"network down", 1, true, delayReq(2), nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			out := testInstance(tc.minor).EventMessage(tc.msg, testEpochTime+1000)
+			inst := testInstance(tc.minor)
+			if !tc.down {
+				inst.NetworkUp(time.Unix(0, 0))
+			}
+			out := inst.EventMessage(tc.msg, testEpochTime+1000)
 			var got []ptpmsg.DelayRespMsg
 			for _, b := range out.General {
 				var m ptpmsg.DelayRespMsg
