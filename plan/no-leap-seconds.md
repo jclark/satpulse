@@ -314,7 +314,7 @@ correction message that is excluded from this plan.
 | `gpsevent` replay | `Replayer` loses its `LeapSecondMsg` case and gains the range check. The replay sampler loses `ls` |
 | `timemsg.Buffer` | Loses its `ls` field and `LeapSecond` method. `msgUTCTime` loses the 23:59:60 skip, and `MsgUTCTimer.MsgUTCTime` loses its leap parameter. `GetPostTimeMessages` uses `UTCTime.TAI()` |
 | `phcsync.Controller` | Loses its `leapSecond` field and `LeapSecond` method. `gmUpdate` passes only the sync state |
-| `ptpgm` | `GrandmasterProps` stops embedding `LeapSecondState`, and `Grandmaster.Update` loses its leap argument. The announced UTC offset is `TAIMinusUTC`. `pmcLeapFlags` goes, so the leap flags are never set. The `leapTonight` log attribute in `ptp4l.go` goes |
+| `ptpgm` | `GrandmasterProps` stops embedding `LeapSecondState`, and `Grandmaster.Update` loses its leap argument. The announced UTC offset is `TAIMinusUTC`. `leapFlags` goes, so the leap flags are never set. The `leapTonight` log attribute in `ptp4l.go` goes |
 | `refclock` | `Sample` loses its leap parameter and `RefClockSample` its `Leap` field; `sockLeap` goes. `LoggingSockRefClock` passes `sockrefclock.LeapNone` |
 | `ntpshm` | `Writer.Write` and the platform `write` functions lose their leap parameter, and `shmLeap` goes. The `Leap` field of the segment is written as zero |
 | `obs` | `Observer.NTPSample` loses its leap parameter, in the interface and every implementation |

@@ -161,6 +161,7 @@ When asked to review code or a plan:
 - Never use `git add -A` or `git add .` - these add untracked files which may include test data or local files
 - Use `git add -u` to stage modified/deleted tracked files, then add new files explicitly by name
 - "Stage" means stage only. Stage, commit, and push are separate steps, each done only when explicitly requested; the user reviews staged changes before commit.
+- Exception: a requested merge into a branch with an open PR includes pushing it, so the PR never lags behind the local branch.
 - Commit messages need an informative body explaining what the problem was and what the change does; match the style of recent `git log` entries.
 - Put logically distinct changes in separate commits. Work that belongs on another branch does not go on this one.
 - When multiple branches or worktrees are in play, verify the current branch before every commit; integration branches get merges only, never direct commits.

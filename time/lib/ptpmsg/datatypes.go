@@ -3,15 +3,131 @@ package ptpmsg
 // This file provides some data types defined in the standard.
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
+	"strings"
 	"time"
+
+	"github.com/jclark/satpulse/gps/ptime"
 )
 
 type ClockIdentity [8]byte
 
 func AnyClockIdentity() ClockIdentity {
 	return ClockIdentity([8]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+}
+
+// IsZero reports whether id is all zeros.
+func (id ClockIdentity) IsZero() bool {
+	return id == ClockIdentity{}
+}
+
+// String returns id as three dot-separated groups of hex digits, such as
+// 001122.fffe.334455.
+func (id ClockIdentity) String() string {
+	return fmt.Sprintf("%02x%02x%02x.%02x%02x.%02x%02x%02x",
+		id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7])
+}
+
+// MarshalText returns id in the text format of String.
+func (id ClockIdentity) MarshalText() ([]byte, error) {
+	return []byte(id.String()), nil
+}
+
+// UnmarshalText parses text with ParseClockIdentity.
+func (id *ClockIdentity) UnmarshalText(text []byte) error {
+	parsed, err := ParseClockIdentity(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// ParseClockIdentity parses a clockIdentity in the format of
+// ClockIdentity.String, such as 001122.fffe.334455.
+func ParseClockIdentity(s string) (ClockIdentity, error) {
+	var id ClockIdentity
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 || len(parts[0]) != 6 || len(parts[1]) != 4 || len(parts[2]) != 6 {
+		return id, fmt.Errorf("invalid clockIdentity %q: expected xxxxxx.xxxx.xxxxxx", s)
+	}
+	if _, err := hex.Decode(id[:], []byte(strings.Join(parts, ""))); err != nil {
+		return id, fmt.Errorf("invalid clockIdentity %q: %w", s, err)
+	}
+	return id, nil
+}
+
+// ClockIdentityFromMAC derives a PTP ClockIdentity from an EUI-48 (6-byte) or
+// EUI-64 (8-byte) MAC address as IEEE 1588-2008 7.5.2.2.2 specifies. For
+// EUI-48 a:b:c:d:e:f, this produces a:b:c:ff:fe:d:e:f.
+func ClockIdentityFromMAC(mac []byte) (ClockIdentity, error) {
+	var id ClockIdentity
+	switch len(mac) {
+	case 6:
+		id[0], id[1], id[2] = mac[0], mac[1], mac[2]
+		id[3], id[4] = 0xff, 0xfe
+		id[5], id[6], id[7] = mac[3], mac[4], mac[5]
+		return id, nil
+	case 8:
+		copy(id[:], mac)
+		return id, nil
+	default:
+		return id, fmt.Errorf("invalid MAC address length %d", len(mac))
+	}
+}
+
+// ClockIdentityFromNUI derives a PTP ClockIdentity from a 6-byte or 8-byte
+// MAC address as IEEE 1588-2019 specifies. A 6-byte NUI-48 is followed by
+// the 2 octets of ext, which the implementer chooses so that the identity is
+// unique; an 8-byte NUI-64 is used as it is.
+func ClockIdentityFromNUI(mac []byte, ext [2]byte) (ClockIdentity, error) {
+	var id ClockIdentity
+	switch len(mac) {
+	case 6:
+		copy(id[:], mac)
+		id[6], id[7] = ext[0], ext[1]
+		return id, nil
+	case 8:
+		copy(id[:], mac)
+		return id, nil
+	default:
+		return id, fmt.Errorf("invalid MAC address length %d", len(mac))
+	}
+}
+
+// Timestamp represents an IEEE 1588 Timestamp (48-bit seconds + 32-bit nanoseconds).
+type Timestamp struct {
+	SecondsMSB  uint16
+	SecondsLSB  uint32
+	Nanoseconds uint32
+}
+
+// TimestampFromTime converts a ptime.Time (nanoseconds since 1970-01-01T00:00:00 TAI)
+// to a PTP Timestamp. Non-positive values return the zero Timestamp.
+func TimestampFromTime(t ptime.Time) Timestamp {
+	if t <= 0 {
+		return Timestamp{}
+	}
+	ns := uint64(t)
+	sec := ns / 1_000_000_000
+	nsec := uint32(ns % 1_000_000_000)
+	return Timestamp{
+		SecondsMSB:  uint16(sec >> 32),
+		SecondsLSB:  uint32(sec),
+		Nanoseconds: nsec,
+	}
+}
+
+// Seconds returns the 48-bit seconds field of the Timestamp.
+func (ts Timestamp) Seconds() uint64 {
+	return uint64(ts.SecondsMSB)<<32 | uint64(ts.SecondsLSB)
+}
+
+// Time converts a PTP Timestamp to ptime.Time.
+func (ts Timestamp) Time() ptime.Time {
+	return ptime.Time(ts.Seconds()*1_000_000_000 + uint64(ts.Nanoseconds))
 }
 
 type PortIdentity struct {
@@ -24,9 +140,9 @@ func AnyPortIdentity() PortIdentity {
 }
 
 type ClockQuality struct {
-	ClockClass              uint8 // in the PTP standard this is not an enumeration
-	ClockAccuracy           ClockAccuracy
-	OffsetScaledLogVariance uint16
+	ClockClass              uint8         `json:"clockClass"` // in the PTP standard this is not an enumeration
+	ClockAccuracy           ClockAccuracy `json:"clockAccuracy"`
+	OffsetScaledLogVariance uint16        `json:"offsetScaledLogVariance"`
 }
 
 type ClockAccuracy uint8
@@ -130,7 +246,7 @@ func (a ClockAccuracy) String() string {
 
 func (a ClockAccuracy) Description() string {
 	if len(clockAccuracyWithin) != int(ClockAccuracyGreater10s-ClockAccuracyWithin1ps) {
-		panic("clockAccuracyWithing array is not correct")
+		panic("clockAccuracyWithin array is not correct")
 	}
 	if a >= ClockAccuracyWithin1ps && a < ClockAccuracyGreater10s {
 		st := clockAccuracyWithin[a-ClockAccuracyWithin1ps]
@@ -176,8 +292,8 @@ func (ti TimeInterval) String() string {
 //
 // tau is the averaging time in seconds (standard PTP default is 1.0 second);
 // it must be finite and positive.
-// Allan deviaton is numerically in seconds when tau=1.0 (e.g. of the order of 1e-9 for nanosecond-level stability).
-// This if for a non-dynamic estimate of offsetScaledLogVariance,
+// Allan deviation is numerically in seconds when tau=1.0 (e.g. of the order of 1e-9 for nanosecond-level stability).
+// This is for a non-dynamic estimate of offsetScaledLogVariance,
 // so no hysteresis requirement is applied.
 func AdevToOffsetScaledLogVariance(adev, tau float64) uint16 {
 	if adev <= 0 || math.IsNaN(adev) || math.IsInf(adev, 0) {
