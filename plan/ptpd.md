@@ -138,9 +138,9 @@ zero-allocation encoders.
   + requestingPortIdentity, 54 bytes), Announce (header + originTimestamp,
   currentUtcOffset, reserved, grandmasterPriority1, grandmasterClockQuality,
   grandmasterPriority2, grandmasterIdentity, stepsRemoved, timeSource, 64
-  bytes). The other message types `satpulsetool ptp` shows (the peer delay
-  messages, Signaling and Management) are decoded as far as their header and
-  fixed fields.
+  bytes). The peer delay messages and Signaling, which `satpulsetool ptp`
+  also shows, are decoded as far as their header and fixed fields.
+  Management messages are decoded by `time/lib/pmc`.
 - `ClockIdentityFromNUI`: a clockIdentity from a MAC address as IEEE
   1588-2019 7.5.2.2.2.2 specifies (the 6 octets of an NUI-48 followed by 2
   octets chosen by the implementer; an NUI-64 as it is), alongside the
@@ -849,8 +849,9 @@ between other hosts, PTP over Ethernet or PTP over IPv6. Its sockets set
 - **Listen mode** (`satpulsetool ptp -i eth0 --listen`): writes one JSONL
   record per PTP message received on ports 319 and 320: the time read, the
   hardware RX timestamp where there is one, the source address and port,
-  and the decoded fields. A message that cannot be decoded carries its raw
-  bytes. It shows, for example, whether a server is visible and what it
+  and the decoded fields. It decodes Management messages with
+  `time/lib/pmc`. A message that cannot be decoded carries its raw bytes.
+  It shows, for example, whether a server is visible and what it
   advertises, from a client machine.
 
 ## Server status reporting

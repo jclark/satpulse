@@ -248,7 +248,7 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 These packages are reusable libraries for time synchronization. They are in the library layer.
 
-`time/lib/ptpmsg` defines IEEE 1588 data types and the common PTP message header.
+`time/lib/ptpmsg` defines IEEE 1588 data types and PTP messages.
 
 `time/lib/pmc` implements a PTP management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
 
