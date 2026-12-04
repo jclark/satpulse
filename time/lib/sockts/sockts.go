@@ -36,7 +36,10 @@ const (
 // EnableHW enables hardware packet timestamping on ifname via SIOCSHWTSTAMP,
 // trying each receive filter in turn. HWTSTAMP_TX_ON is requested for transmit.
 // A driver response of HWTSTAMP_FILTER_ALL (or HWTSTAMP_FILTER_PTP_V2_EVENT
-// when a more specific PTPv2 filter was requested) is accepted.
+// when a more specific PTPv2 filter was requested) is accepted. If none is,
+// it restores the configuration the interface had, if the driver reports it
+// with SIOCGHWTSTAMP, so that a failure does not disturb another program
+// using hardware timestamps on the interface.
 func EnableHW(ifname string, rxFilters ...RxFilter) error {
 	if len(rxFilters) == 0 {
 		panic("sockts.EnableHW: at least one rxFilter is required")
@@ -46,12 +49,19 @@ func EnableHW(ifname string, rxFilters ...RxFilter) error {
 		return fmt.Errorf("sockts.EnableHW: socket: %w", err)
 	}
 	defer unix.Close(fd)
-
+	prev, getErr := unix.IoctlGetHwTstamp(fd, ifname)
+	changed := false
+	restore := func() {
+		if changed && getErr == nil {
+			unix.IoctlSetHwTstamp(fd, ifname, prev)
+		}
+	}
 	var lastErr error
 	for _, f := range rxFilters {
 		cfg := unix.HwTstampConfig{Tx_type: unix.HWTSTAMP_TX_ON, Rx_filter: int32(f)}
 		err := unix.IoctlSetHwTstamp(fd, ifname, &cfg)
 		if err == nil {
+			changed = true
 			if cfg.Tx_type != unix.HWTSTAMP_TX_ON {
 				lastErr = fmt.Errorf("SIOCSHWTSTAMP %s: driver set tx_type=%d, want %d", ifname, cfg.Tx_type, unix.HWTSTAMP_TX_ON)
 				continue
@@ -66,8 +76,10 @@ func EnableHW(ifname string, rxFilters ...RxFilter) error {
 		if errors.Is(err, unix.ERANGE) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) {
 			continue
 		}
+		restore()
 		return lastErr
 	}
+	restore()
 	return lastErr
 }
 

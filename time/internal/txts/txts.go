@@ -75,10 +75,14 @@ type sendRequest struct {
 	b  []byte
 }
 
-// NewSender returns a Sender that sends on conn and waits up to timeout for
-// each datagram's TX timestamp. Without explicit keys, it replaces conn with
-// a Conn from reopen after a failed send or a timeout.
+// NewSender returns a Sender that sends on conn, which must not be nil, and
+// waits up to timeout for each datagram's TX timestamp. Without explicit
+// keys, it replaces conn with a Conn from reopen after a failed send or a
+// timeout.
 func NewSender(conn Conn, reopen func() (Conn, error), timeout time.Duration, lg *slog.Logger) *Sender {
+	if conn == nil {
+		panic("txts.NewSender: nil conn")
+	}
 	return &Sender{
 		conn:    conn,
 		reopen:  reopen,
@@ -120,6 +124,7 @@ type owner struct {
 	pending     []pendingSend // in the order sent, so deadlines increase
 	events      []Event       // events to report
 	loggedNoExp bool
+	reopenFails bool // whether a failure to reopen has been logged since the last success
 }
 
 type pendingSend struct {
@@ -230,8 +235,17 @@ func (o *owner) reopenConn(ctx context.Context) {
 	o.pending = o.pending[:0]
 	conn, err := o.s.reopen()
 	if err != nil {
-		o.s.lg.Warn("cannot reopen the socket for TX timestamps", "err", err)
+		if o.reopenFails {
+			o.s.lg.Debug("cannot reopen the socket for TX timestamps", "err", err)
+		} else {
+			o.s.lg.Warn("cannot reopen the socket for TX timestamps", "err", err)
+			o.reopenFails = true
+		}
 		return
+	}
+	if o.reopenFails {
+		o.s.lg.Info("reopened the socket for TX timestamps")
+		o.reopenFails = false
 	}
 	o.conn = conn
 	o.rd = startReader(ctx, conn, o.s.lg)
