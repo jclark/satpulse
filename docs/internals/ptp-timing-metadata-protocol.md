@@ -66,8 +66,7 @@ Until the first metadata arrives, the PTP end advertises the values of a clock w
 clockClass 248, clockAccuracy 0xFE, offsetScaledLogVariance 0xFFFF, timeSource 0xA0, which is internal oscillator, and `timeTraceable` and `frequencyTraceable` false.
 
 When the connection closes, the PTP end has lost its source of timing metadata.
-If it was advertising a traceable time, it then advertises clockClass 52, with clockAccuracy 0xFE, offsetScaledLogVariance 0xFFFF, and `timeTraceable` and `frequencyTraceable` false.
-These are the values satpulsed itself sends when it loses synchronization.
+Unless it is still advertising the values above, it then advertises clockClass 52, clockAccuracy 0xFE, offsetScaledLogVariance 0xFFFF, timeSource 0xA0, and `timeTraceable` and `frequencyTraceable` false.
 The connection closes whenever the GNSS end exits, including when it crashes.
 
 Before listening, the PTP end checks what is at the socket path.
