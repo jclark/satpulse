@@ -768,8 +768,8 @@ to know, set in `cm4Flags` (inserted before `DriverEdges` in
 With them, when the option is not set in the config:
 
 - `ptpMinorVersion` is 0 if `DriverPTPv21Broken` is set, otherwise 1.
-- `txTimestampTimeout` is 0.1 s (100 ms) if the slow-TX-timestamp flag is
-  set (the value the PHC setup page gives for the CM4/CM5), otherwise 0.01 s
+- `txTimestampTimeout` is 0.1 s (100 ms) if `DriverSlowTxTS` is set (the
+  value the PHC setup page gives for the CM4/CM5), otherwise 0.01 s
   (10 ms, ptp4l 4.x's default; 3.1.1's is 1 ms).
 
 Only hardware known not to handle PTPv2.1 gets 0; anything else is assumed
