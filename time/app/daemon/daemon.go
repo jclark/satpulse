@@ -31,6 +31,8 @@ import (
 	"github.com/jclark/satpulse/time/internal/sseobs"
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
+	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/phc"
 )
 
@@ -282,11 +284,15 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 	// The PHC sync controller owns gm.Close(), which in turn closes the setter
 	// and waits for it to finish.
 	if clk != nil && cfg.PTP.PTP4L != nil {
-		pmcClient, err := cfg.PTP.NewClient()
+		var (
+			pmcClient *pmc.Client
+			cq        ptpmsg.ClockQuality
+		)
+		pmcClient, err = cfg.PTP.NewClient()
 		if err != nil {
 			return err
 		}
-		cq, err := cfg.PTP.ClockQuality()
+		cq, err = cfg.PTP.ClockQuality()
 		if err != nil {
 			return err
 		}
