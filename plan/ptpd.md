@@ -52,7 +52,7 @@ With `ptpMinorVersion = 1`, `initialListen = true` and
 Request-Response Default PTP Profile of IEEE 1588-2019;
 `docs/setup/ptpd.md` states this for users.
 
-## Prerequisite: `time/lib/ptpmsg` and `ptpgm` renames (PR 577)
+## Prerequisite: `time/lib/ptpmsg` (PR 577)
 
 A pure refactor with no behaviour change, landing as its own PR before any
 other phase.
@@ -71,14 +71,6 @@ from there directly (no forwarding aliases in `pmc`):
 `pmc.MgmtMsgPrefix` embeds `ptpmsg.Header`. The package is named `ptpmsg`,
 not `ptp`, so that `time/lib/ptp` can hold the protocol itself (see
 Package structure).
-
-In `time/internal/ptpgm`, the types that track and send the grandmaster
-settings are renamed so that they no longer read as the grandmaster itself:
-`Grandmaster` becomes `Updater` (`NewGrandmaster` becomes `NewUpdater`),
-`GrandmasterProps` becomes `Props`, and `GrandmasterUpdateRequest` becomes
-`UpdateRequest`. `Config`, `SyncState` and `PTP4LWorker`, which names the
-update protocol, keep their names. This makes room for the grandmaster
-implementation in `ptpgm`.
 
 ## Package structure
 
