@@ -222,7 +222,7 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/timemsg` buffers recent GPS time messages from a receiver and provides methods to retrieve consecutive, second-aligned messages and pulse offset corrections for time synchronization. It receives messages from `time/internal/gpsevent` and provides them to `time/internal/phcsync`. It isolates `time/internal/phcsync` from the complexities of `gps/gpsprot`.
 
-`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine; the setter for a server listening on a Unix domain socket sends them over it as a line of JSON.
+`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine; the setter for a server listening on a Unix domain socket sends them over it as a line of JSON. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP server.
 
 `time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers. It sends through a `time/lib/sockts` connection.
 
