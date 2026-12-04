@@ -49,6 +49,7 @@ This changes the configuration of the whole interface, so they should not be use
 **\-l**, **\-\-listen**
 : Show the PTP messages received.
 For each message, it shows the time it was read, its hardware receive timestamp if it has one,
+or why the timestamp could not be read,
 the local port, the source address and port,
 and the messageType, version, domainNumber, majorSdoId, minorSdoId, sourcePortIdentity and sequenceId from its header.
 It shows the bytes of a message too short for a PTP header in hex.
@@ -83,7 +84,7 @@ Without **\-l** or **\-s**, the object has an `interface` string, a `phc` string
 `timestamping`, `txTypes` and `rxFilters` arrays of names,
 and, when the driver reports them, `txType` and `rxFilter` strings.
 With **\-l**, a message object has an `interface` string, the time `t` it was read,
-a hardware receive `timestamp` if it has one, the local `port`, the `source` address and port,
+a hardware receive `timestamp` if it has one, a `timestampError` string if it could not be read, the local `port`, the `source` address and port,
 and either a `header` object, with `messageType`, `versionPTP`, `minorVersionPTP`, `domainNumber`, `majorSdoId`, `minorSdoId`, `sourcePortIdentity` and `sequenceId`,
 or a `data` string with the message's bytes in hex.
 With **\-s**, a Sync object has an `interface` string, the `sequenceId` and `minorVersionPTP`,

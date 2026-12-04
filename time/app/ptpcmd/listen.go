@@ -39,7 +39,8 @@ type rxMsg struct {
 	Port      int        `json:"port"`
 	Source    string     `json:"source"`
 	Header    *rxHeader  `json:"header,omitempty"`
-	Data      string     `json:"data,omitempty"` // hex, if too short for a header
+	Data      string     `json:"data,omitempty"`           // hex, if too short for a header
+	TSError   string     `json:"timestampError,omitempty"` // why the RX timestamp could not be read
 	err       error
 }
 
@@ -111,6 +112,10 @@ func readMsgs(ctx context.Context, c *sockts.RxConn, ifname string, port int, ms
 			return
 		}
 		m := rxMsg{Interface: ifname, T: time.Now().UTC(), Timestamp: ts, Port: port, Source: from.String()}
+		if errors.Is(err, sockts.ErrBadTimestamp) {
+			m.TSError = err.Error()
+			err = nil
+		}
 		if err != nil && !errors.Is(err, sockts.ErrNoTimestamp) {
 			m.err = fmt.Errorf("reading port %d: %w", port, err)
 		} else {
@@ -193,6 +198,9 @@ func (m rxMsg) String() string {
 	fmt.Fprintf(&b, "%s port=%d source=%s", m.T.Format("15:04:05.000000000"), m.Port, m.Source)
 	if m.Timestamp != 0 {
 		fmt.Fprintf(&b, " timestamp=%s", m.Timestamp)
+	}
+	if m.TSError != "" {
+		fmt.Fprintf(&b, " timestampError=%q", m.TSError)
 	}
 	if h := m.Header; h != nil {
 		fmt.Fprintf(&b, " %s version=%d.%d domainNumber=%d sdoId=%d/%d sourcePortIdentity=%s/%d sequenceId=%d",
