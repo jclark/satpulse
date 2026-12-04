@@ -56,6 +56,13 @@ type syncSummary struct {
 	delays       []time.Duration
 }
 
+// keysConn records whether the kernel took explicit TX timestamp keys,
+// which only the Sender's goroutine may ask its Conn.
+type keysConn struct {
+	*sockts.TxConn
+	counterKeys *atomic.Bool // set once a send has fallen back to the socket's counter
+}
+
 // syncTest enables hardware timestamping on the interface and sends test
 // Syncs until ctx is done, each after the previous one's TX timestamp has
 // arrived or timed out, and then waits for the last one's. Unless a PTP minor version is given, the Syncs
@@ -169,13 +176,6 @@ func finishSync(sums []syncSummary, counterKeys *atomic.Bool, out printer) error
 		return noDataError{msg: "no TX timestamps received"}
 	}
 	return nil
-}
-
-// keysConn records whether the kernel took explicit TX timestamp keys,
-// which only the Sender's goroutine may ask its Conn.
-type keysConn struct {
-	*sockts.TxConn
-	counterKeys *atomic.Bool // set once a send has fallen back to the socket's counter
 }
 
 func (c keysConn) Send(b []byte, key uint32) (uint32, error) {

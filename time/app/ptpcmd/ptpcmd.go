@@ -41,6 +41,12 @@ const summary = `[-h|--help] [-l|--listen] [--hwtstamp] [-s|--sync]
             [--ptp-minor-version 0|1] [-t|--timeout seconds] [-j|--jsonl]
             interface`
 
+// printer writes each output object as a JSON line or as its String.
+type printer struct {
+	w     io.Writer
+	jsonl bool
+}
+
 // Cmd executes the ptp subcommand with the given arguments.
 func Cmd(logWriter io.Writer, logLevel slog.Level, progName, cmdName string, args []string) (usage string, err error) {
 	v, help, usageFunc, err := parseFlags(cmdName, args)
@@ -136,12 +142,6 @@ func parseFlags(cmdName string, args []string) (v flagVars, help bool, usageFunc
 	}
 	v.timeout = ptime.Seconds(timeoutSec)
 	return
-}
-
-// printer writes each output object as a JSON line or as its String.
-type printer struct {
-	w     io.Writer
-	jsonl bool
 }
 
 func (p printer) print(v fmt.Stringer) error {
