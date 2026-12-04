@@ -178,10 +178,10 @@ func noCarrier(flags net.Flags) bool {
 }
 
 // openNet opens the sockets that serve PTP on ifname and enables hardware
-// timestamping on it. The sockets come first: binding ports 319 and 320
-// fails if another PTP server such as ptp4l has them, and that must be
-// found before changing the interface's timestamping configuration, which
-// the other server relies on.
+// timestamping on it. The sockets come first, so that the interface's
+// timestamping configuration is not changed if they cannot be opened.
+// Binding them does not detect another PTP server such as ptp4l, since
+// they share ports 319 and 320 with SO_REUSEADDR.
 func openNet(ifname string) (*ptpgm.Net, error) {
 	rx, err := sockts.ListenRx(ifname, ptpMulticastAddr, ptpEventPort)
 	if err != nil {
