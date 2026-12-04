@@ -319,7 +319,7 @@ func (c *Controller) Pause(t time.Time) {
 func (c *Controller) Tick(now time.Time) {
 	// Update after the rest of the tick, so the settings reflect any mode
 	// change in it, and as time passes, so they follow the leap second state.
-	defer c.gmUpdate()
+	defer c.gmUpdateAt(now)
 	// Don't generate missing samples in reset mode
 	if c.mode == ModeReset {
 		return
@@ -462,17 +462,21 @@ func (c *Controller) notePulseInfo(pi pulseInfo) {
 		"pulseWidth", pi.pulseWidth)
 }
 
+// gmUpdate updates gm with the leap second state at the last sample.
 func (c *Controller) gmUpdate() {
-	if c.gm == nil {
+	if c.lastSample != nil {
+		c.gmUpdateAt(c.lastSample.Sys)
+	}
+}
+
+// gmUpdateAt updates gm with the leap second state at system time sys,
+// taking the reference time from the last sample and the time elapsed since
+// it, so that the state follows time even while no samples arrive.
+func (c *Controller) gmUpdateAt(sys time.Time) {
+	if c.gm == nil || c.lastSample == nil || c.lastSample.Ref.IsZero() {
 		return
 	}
-	if c.lastSample == nil {
-		return
-	}
-	ref := c.lastSample.Ref
-	if ref.IsZero() {
-		return
-	}
+	ref := c.lastSample.Ref.Add(sys.Sub(c.lastSample.Sys))
 	c.gm.Update(gmSyncState(c.mode), c.leapSecond.StateAt(ref))
 }
 
