@@ -47,6 +47,12 @@ func (s *PTP4LSetter) Close() {
 	<-s.done
 }
 
+type ptp4lWorker struct {
+	client *pmc.Client
+	lg     *slog.Logger
+	sockOK bool
+}
+
 // PTP4LWorker sets the settings it receives from mailbox in ptp4l.
 // It retries settings that could not be set every 30 seconds, until they are set
 // or newer settings arrive. When mailbox is closed, it tries once more if the last
@@ -103,12 +109,6 @@ func drain(mailbox <-chan ptpmsg.GrandmasterSettings, gs ptpmsg.GrandmasterSetti
 		}
 	}
 	return gs, closed
-}
-
-type ptp4lWorker struct {
-	client *pmc.Client
-	lg     *slog.Logger
-	sockOK bool
 }
 
 // set sets gs in ptp4l, logging the outcome, and reports whether it succeeded.
