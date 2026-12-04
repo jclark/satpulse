@@ -73,8 +73,11 @@ func TestMetadataServer(t *testing.T) {
 		expect []metadataEvent
 	}{
 		{"two lines", []string{testMetadataLine, testMetadataLine}, []metadataEvent{got(testMetadata), got(testMetadata), lost}},
-		{"invalid line", []string{"{}", testMetadataLine}, []metadataEvent{lost}},
-		{"too long", []string{strings.Repeat(" ", maxMetadataLine) + testMetadataLine}, []metadataEvent{lost}},
+		{"invalid line", []string{testMetadataLine, "{}", testMetadataLine}, []metadataEvent{got(testMetadata), lost}},
+		{"too long", []string{testMetadataLine, strings.Repeat(" ", maxMetadataLine) + testMetadataLine}, []metadataEvent{got(testMetadata), lost}},
+		// A connection on which no metadata came was not a source.
+		{"no metadata", nil, nil},
+		{"invalid first line", []string{"{}"}, nil},
 	}
 	synctest.Test(t, func(t *testing.T) {
 		ln := newFakeListener()
@@ -105,6 +108,11 @@ func TestMetadataServer(t *testing.T) {
 			// The server frees the connection's slot after delivering its
 			// loss.
 			synctest.Wait()
+			select {
+			case ev := <-events:
+				t.Errorf("%s: unexpected event %+v", tc.name, ev)
+			default:
+			}
 		}
 		// A second connection is refused while one is open.
 		first := ln.connect()

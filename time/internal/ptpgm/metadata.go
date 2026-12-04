@@ -106,7 +106,13 @@ func runMetadataServer(ctx context.Context, ln net.Listener, events chan<- metad
 
 // serveMetadataConn delivers each line of timing metadata read from conn to
 // events, until conn closes, a line is invalid or ctx is canceled, and then
-// delivers the loss of the connection. It closes conn.
+// delivers the loss of the connection if any metadata came on it. It closes
+// conn.
+//
+// A connection on which no metadata came was not a source of it. Since
+// connections are served one at a time, the loss of the previous source has
+// already been delivered, so its close changes nothing. Such connections
+// include ListenMetadata's check from another PTP end.
 func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadataEvent, lg *slog.Logger) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -114,6 +120,7 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 	lg.Info("accepted a timing metadata connection")
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, maxMetadataLine), maxMetadataLine)
+	source := false
 	for sc.Scan() {
 		md, err := parseTimingMetadata(sc.Bytes())
 		if err != nil {
@@ -125,6 +132,7 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 		case <-ctx.Done():
 			return
 		}
+		source = true
 	}
 	if err := sc.Err(); err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
 		lg.Warn("closing the timing metadata connection", "err", err)
@@ -133,6 +141,9 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 		return
 	}
 	lg.Info("the timing metadata connection has closed")
+	if !source {
+		return
+	}
 	select {
 	case events <- metadataEvent{}:
 	case <-ctx.Done():
