@@ -26,11 +26,6 @@ const (
 	generalPort = 320
 )
 
-// enableHW enables hardware timestamping on ifname as the PTP server does.
-func enableHW(ifname string) error {
-	return sockts.EnableHW(ifname, sockts.RxFilterPTPv2Event, sockts.RxFilterPTPv2L4Event)
-}
-
 // rxMsg is a PTP message received.
 type rxMsg struct {
 	Interface string     `json:"interface"`
@@ -41,23 +36,6 @@ type rxMsg struct {
 	Header    *rxHeader  `json:"header,omitempty"`
 	Data      string     `json:"data,omitempty"` // hex, if too short for a header
 	err       error
-}
-
-// rxHeader is the fields of a message's header that identify it.
-type rxHeader struct {
-	MessageType        string         `json:"messageType"`
-	VersionPTP         uint8          `json:"versionPTP"`
-	MinorVersionPTP    uint8          `json:"minorVersionPTP"`
-	DomainNumber       uint8          `json:"domainNumber"`
-	MajorSdoID         uint8          `json:"majorSdoId"`
-	MinorSdoID         uint8          `json:"minorSdoId"`
-	SourcePortIdentity rxPortIdentity `json:"sourcePortIdentity"`
-	SequenceID         uint16         `json:"sequenceId"`
-}
-
-type rxPortIdentity struct {
-	ClockIdentity ptpmsg.ClockIdentity `json:"clockIdentity"`
-	PortNumber    uint16               `json:"portNumber"`
 }
 
 // listen shows the PTP messages received on the event and general ports
@@ -140,6 +118,23 @@ func readMsgs(ctx context.Context, c *sockts.RxConn, ifname string, port int, ms
 	}
 }
 
+// rxHeader is the fields of a message's header that identify it.
+type rxHeader struct {
+	MessageType        string         `json:"messageType"`
+	VersionPTP         uint8          `json:"versionPTP"`
+	MinorVersionPTP    uint8          `json:"minorVersionPTP"`
+	DomainNumber       uint8          `json:"domainNumber"`
+	MajorSdoID         uint8          `json:"majorSdoId"`
+	MinorSdoID         uint8          `json:"minorSdoId"`
+	SourcePortIdentity rxPortIdentity `json:"sourcePortIdentity"`
+	SequenceID         uint16         `json:"sequenceId"`
+}
+
+type rxPortIdentity struct {
+	ClockIdentity ptpmsg.ClockIdentity `json:"clockIdentity"`
+	PortNumber    uint16               `json:"portNumber"`
+}
+
 func (m *rxMsg) decode(b []byte) {
 	if len(b) < ptpmsg.HeaderLength {
 		m.Data = hex.EncodeToString(b)
@@ -198,4 +193,9 @@ func (m rxMsg) String() string {
 		fmt.Fprintf(&b, " data=%s", m.Data)
 	}
 	return b.String()
+}
+
+// enableHW enables hardware timestamping on ifname as the PTP server does.
+func enableHW(ifname string) error {
+	return sockts.EnableHW(ifname, sockts.RxFilterPTPv2Event, sockts.RxFilterPTPv2L4Event)
 }
