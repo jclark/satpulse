@@ -21,6 +21,8 @@ type IfWaiter struct {
 	ch         chan<- net.Flags
 	f          func(net.Flags) bool
 	err        error
+	failed     bool // the work goroutine has stopped with err
+	closed     bool
 	conn       *netlink.Conn
 	flags      net.Flags // only meaningful if ifindex > 0
 	ifindex    int
@@ -52,6 +54,7 @@ func (w *IfWaiter) Name() string {
 func (w *IfWaiter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closed = true
 	if w.ch != nil {
 		close(w.ch)
 		w.ch = nil
@@ -72,7 +75,8 @@ func (w *IfWaiter) Err() error {
 // If the condition is already satisfied, the message will be sent immediately.
 // If there's an error, the channel will be closed without any message being sent.
 // The error can be accessed with the Err method.
-// SetCond will clear any existing error.
+// SetCond will clear any existing error, unless watching has stopped
+// because of it, in which case the channel is closed at once.
 // A nil value for f means any flags satisfy the condition.
 func (w *IfWaiter) SetCond(f func(net.Flags) bool) <-chan net.Flags {
 	ch, flags, send := w.setCondLocked(f)
@@ -90,6 +94,10 @@ func (w *IfWaiter) setCondLocked(f func(net.Flags) bool) (chan net.Flags, net.Fl
 		close(w.ch)
 	}
 	ch := make(chan net.Flags, 1)
+	if w.failed {
+		close(ch)
+		return ch, 0, false
+	}
 	w.err = nil
 	w.ch = ch
 	w.f = f
@@ -100,10 +108,19 @@ func (w *IfWaiter) work(conn *netlink.Conn) {
 	for {
 		msgs, err := conn.Receive()
 		if err != nil {
-			// After Close, Receive fails with EBADF rather than
-			// net.ErrClosed. Close has already closed any waiting channel,
-			// so the error then reaches nobody.
-			w.setError(fmt.Errorf("failed to receive messages: %w", err))
+			if w.isClosed() {
+				return
+			}
+			if errors.Is(err, unix.ENOBUFS) {
+				// The socket's buffer overflowed, so some changes were
+				// lost: ask for the current flags again.
+				if _, err := conn.Send(makeGetLinkReq()); err != nil {
+					w.fail(fmt.Errorf("failed to send netlink RTM_LINK message: %w", err))
+					return
+				}
+				continue
+			}
+			w.fail(fmt.Errorf("failed to receive messages: %w", err))
 			return
 		}
 		for i := range msgs {
@@ -184,6 +201,25 @@ func (w *IfWaiter) ifindexOK(ifindex int) bool {
 func (w *IfWaiter) setError(err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.setErrorLocked(err)
+}
+
+// fail records err as the reason the work goroutine has stopped.
+func (w *IfWaiter) fail(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failed = true
+	w.setErrorLocked(err)
+}
+
+func (w *IfWaiter) isClosed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.closed
+}
+
+// this should only be called while mu is locked
+func (w *IfWaiter) setErrorLocked(err error) {
 	w.err = err
 	if w.ch != nil {
 		close(w.ch)
