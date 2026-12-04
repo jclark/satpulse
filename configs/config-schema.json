@@ -512,10 +512,7 @@
               "minimum": 2,
               "maximum": 255
             }
-          },
-          "required": [
-            "socketPath"
-          ]
+          }
         }
       }
     },
