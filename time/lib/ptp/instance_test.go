@@ -299,7 +299,7 @@ func TestSchedule(t *testing.T) {
 		},
 		{
 			name:       "Announce not sent",
-			event:      func() Output { inst.AnnounceNotSent(); return Output{} },
+			event:      func() Output { inst.AnnounceNotSent(5); return Output{} },
 			expectNext: at(33 * time.Second),
 		},
 		{

@@ -114,10 +114,10 @@ type Output struct {
 	// must be sent before the next Sync.
 	FollowUp []byte
 	// Announce, if non-nil, is an Announce to send on the general port. If
-	// it cannot be sent, the caller must say so with AnnounceNotSent before
-	// handing inst any other event.
-	Announce []byte
-	General  [][]byte // other messages to send on the general port
+	// it cannot be sent, the caller must say so with AnnounceNotSent.
+	Announce    []byte
+	AnnounceSeq uint16   // the sequenceId of Announce
+	General     [][]byte // other messages to send on the general port
 }
 
 // NetworkUp tells inst that it can send on the network, from now. An
@@ -195,6 +195,7 @@ func (inst *Instance) Tick(now time.Time) Output {
 	}
 	if !now.Before(inst.nextAnnounce) {
 		inst.nextAnnounce = nextDue(inst.nextAnnounce, now, inst.announceInterval)
+		out.AnnounceSeq = inst.announceSeq
 		out.Announce = inst.buildAnnounce(inst.announceSeq)
 		inst.announceSeq++
 	}
@@ -234,11 +235,14 @@ func (inst *Instance) SyncFailed(seq uint16) {
 	}
 }
 
-// AnnounceNotSent reports that the Announce in the last Output was not sent.
-// The next Announce takes its sequenceId, since each Announce sent must have
-// a sequenceId one greater than the previous one.
-func (inst *Instance) AnnounceNotSent() {
-	inst.announceSeq--
+// AnnounceNotSent reports that the Announce with sequenceId seq was not
+// sent. If it is the last Announce built, the next Announce takes its
+// sequenceId, since each Announce sent must have a sequenceId one greater
+// than the previous one.
+func (inst *Instance) AnnounceNotSent(seq uint16) {
+	if seq == inst.announceSeq-1 {
+		inst.announceSeq = seq
+	}
 }
 
 // SyncNotSent reports that the Sync with sequenceId seq was not sent. It
