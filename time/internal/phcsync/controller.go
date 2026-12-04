@@ -126,7 +126,7 @@ type Controller struct {
 	clock         Clock
 	timeMsgBuffer TimeMsgBuffer
 	observer      Observer
-	gm            *ptpgm.Grandmaster
+	gm            *ptpgm.Updater
 	cfg           Config
 	leapSecond    ptime.LeapSecond
 	pt            PulseType // discovered/working, mutable
@@ -172,7 +172,7 @@ type sampleProcessor interface {
 func NewController(
 	clock Clock,
 	observer Observer,
-	gm *ptpgm.Grandmaster,
+	gm *ptpgm.Updater,
 	cfg Config,
 	leapSecond ptime.LeapSecond,
 	edgesPerPulse int,
@@ -317,7 +317,9 @@ func (c *Controller) Pause(t time.Time) {
 
 // Tick handles regular tick events (0.25s intervals).
 func (c *Controller) Tick(now time.Time) {
-	defer c.gmRetry(now)
+	// Update after the rest of the tick, so the settings reflect any mode
+	// change in it, and as time passes, so they follow the leap second state.
+	defer c.gmUpdate()
 	// Don't generate missing samples in reset mode
 	if c.mode == ModeReset {
 		return
@@ -458,15 +460,6 @@ func (c *Controller) notePulseInfo(pi pulseInfo) {
 		"currentFreq", c.freq,
 		"avgInterval", pi.avgInterval,
 		"pulseWidth", pi.pulseWidth)
-}
-
-// gmRetry runs after the rest of the tick so that a retry does not send
-// settings that a mode change in the same tick has just invalidated.
-func (c *Controller) gmRetry(now time.Time) {
-	if c.gm != nil && c.gm.RetryDue(now) {
-		c.gmUpdate()
-		c.gm.Retry()
-	}
 }
 
 func (c *Controller) gmUpdate() {

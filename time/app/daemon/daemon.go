@@ -31,7 +31,6 @@ import (
 	"github.com/jclark/satpulse/time/internal/sseobs"
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
-	"github.com/jclark/satpulse/time/lib/pmc"
 	"github.com/jclark/satpulse/time/phc"
 )
 
@@ -279,15 +278,11 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 		}
 	}
 
-	var (
-		gm         *ptpgm.Grandmaster
-		gmUpdateCh <-chan ptpgm.GrandmasterUpdateRequest
-		pmcClient  *pmc.Client
-	)
-	// The PHC sync controller owns gm.Close(), which in turn shuts down the
-	// PTP4L worker by closing its request channel.
+	var gm *ptpgm.Updater
+	// The PHC sync controller owns gm.Close(), which in turn closes the setter
+	// and waits for it to finish.
 	if clk != nil && cfg.PTP.PTP4L != nil {
-		pmcClient, err = cfg.PTP.NewClient()
+		pmcClient, err := cfg.PTP.NewClient()
 		if err != nil {
 			return err
 		}
@@ -295,9 +290,7 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 		if err != nil {
 			return err
 		}
-		gm, gmUpdateCh = ptpgm.NewGrandmaster(ptpgm.Config{
-			InSyncClockQuality: cq,
-		})
+		gm = ptpgm.NewUpdater(ptpgm.Config{InSyncClockQuality: cq}, ptpgm.NewPTP4LSetter(pmcClient, lg))
 	}
 
 	rc, err := cfg.NTP.NewRefClock(lg)
@@ -366,9 +359,6 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 		return err
 	}
 
-	if pmcClient != nil {
-		wg.Go(func() { ptpgm.PTP4LWorker(pmcClient, gmUpdateCh, lg) })
-	}
 	if rc != nil {
 		wg.Go(func() { refclock.RefClockWorker(rc, rcCh, lg) })
 	}
@@ -393,7 +383,7 @@ func NewDispatcher(
 	pktProcs map[gpsprot.Tag]gpsprot.PacketProcessor,
 	clk *ts.Clock,
 	cfg *Config,
-	gm *ptpgm.Grandmaster,
+	gm *ptpgm.Updater,
 	rc *refclock.ProxyRefClock,
 	shm *ntpshm.Writer,
 	ppsGen *pps.Generator,
