@@ -281,8 +281,9 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 	}
 
 	var gm *ptpgm.Updater
-	// The PHC sync controller owns gm.Close(), which in turn closes the setter
-	// and waits for it to finish.
+	// Once run succeeds, the PHC sync controller owns gm.Close(), which in
+	// turn closes the setter and waits for it to finish; until then, run
+	// closes it on an error.
 	if clk != nil && cfg.PTP.PTP4L != nil {
 		var (
 			pmcClient *pmc.Client
@@ -297,6 +298,11 @@ func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, c
 			return err
 		}
 		gm = ptpgm.NewUpdater(ptpgm.Config{InSyncClockQuality: cq}, ptpgm.NewPTP4LSetter(pmcClient, lg))
+		defer func() {
+			if err != nil {
+				gm.Close()
+			}
+		}()
 	}
 
 	rc, err := cfg.NTP.NewRefClock(lg)
