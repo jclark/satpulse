@@ -100,11 +100,11 @@ func (w *IfWaiter) work(conn *netlink.Conn) {
 	for {
 		msgs, err := conn.Receive()
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				break
-			}
+			// After Close, Receive fails with EBADF rather than
+			// net.ErrClosed. Close has already closed any waiting channel,
+			// so the error then reaches nobody.
 			w.setError(fmt.Errorf("failed to receive messages: %w", err))
-			continue
+			return
 		}
 		for i := range msgs {
 			msg := &msgs[i]
