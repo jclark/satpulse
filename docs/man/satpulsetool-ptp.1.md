@@ -21,8 +21,9 @@ and its current tx type and receive filter.
 It changes nothing and does not require root privileges.
 Some drivers cannot report their current configuration without changing it; for these, it is not shown.
 
-With **\-l**, it shows each PTP message received on UDP ports 319 and 320.
-It can run alongside **ptp4l(8)**.
+With **\-l**, it shows each PTP message multicast to UDP ports 319 and 320 on the interface:
+to 224.0.1.129, or to 224.0.0.107 for the peer delay messages.
+It does not show unicast messages, so it can run alongside **ptp4l(8)** without taking them from it.
 Without **\-\-hwtstamp**, it changes nothing,
 so messages have hardware receive timestamps only if another program, such as **ptp4l**, has enabled hardware timestamping on the interface.
 

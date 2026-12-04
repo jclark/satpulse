@@ -810,9 +810,10 @@ config error.
 A tool, in `time/app/ptpcmd`, for checking that packet hardware
 timestamping works on a NIC, as `sdp` is for PHC pins. Its first purpose
 is to exercise `sockts` and `txts` on real NICs before the server exists;
-it can be extended later. It handles PTP over UDP/IPv4: it sees multicast
-PTP messages, and unicast messages addressed to this host, but not
-unicast between other hosts, PTP over Ethernet or PTP over IPv6.
+it can be extended later. It handles PTP over UDP/IPv4: it sees PTP
+messages multicast to 224.0.1.129 and 224.0.0.107, but not unicast, PTP
+over Ethernet or PTP over IPv6. Binding the multicast groups leaves unicast
+messages to ptp4l or the server when it runs alongside them.
 
 ```
 satpulsetool ptp [-h|--help] [-l|--listen] [--hwtstamp] [-s|--sync]

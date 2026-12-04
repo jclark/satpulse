@@ -19,7 +19,12 @@ import (
 	"github.com/jclark/satpulse/time/lib/sockts"
 )
 
-var ptpGroup = netip.MustParseAddr("224.0.1.129")
+// ptpGroup is the multicast group of all PTP messages but the peer delay
+// messages, which go to pdelayGroup (IEEE 1588-2019 Table C.1).
+var (
+	ptpGroup    = netip.MustParseAddr("224.0.1.129")
+	pdelayGroup = netip.MustParseAddr("224.0.0.107")
+)
 
 const (
 	eventPort   = 319
@@ -38,7 +43,7 @@ type rxMsg struct {
 	err       error
 }
 
-// listen shows the PTP messages received on the event and general ports
+// listen shows the PTP messages multicast to the event and general ports
 // until ctx is done.
 func listen(ctx context.Context, v flagVars, out printer) error {
 	if v.hwtstamp {
@@ -47,15 +52,19 @@ func listen(ctx context.Context, v flagVars, out printer) error {
 		}
 	}
 	var conns []*sockts.RxConn
-	for _, port := range []int{eventPort, generalPort} {
-		c, err := sockts.ListenRx(v.iface, ptpGroup, port)
-		if err != nil {
-			for _, c := range conns {
-				c.Close()
+	var ports []int
+	for _, group := range []netip.Addr{ptpGroup, pdelayGroup} {
+		for _, port := range []int{eventPort, generalPort} {
+			c, err := sockts.ListenRx(v.iface, group, port)
+			if err != nil {
+				for _, c := range conns {
+					c.Close()
+				}
+				return err
 			}
-			return err
+			conns = append(conns, c)
+			ports = append(ports, port)
 		}
-		conns = append(conns, c)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -69,7 +78,7 @@ func listen(ctx context.Context, v flagVars, out printer) error {
 	})
 	msgs := make(chan rxMsg)
 	for i, c := range conns {
-		port := []int{eventPort, generalPort}[i]
+		port := ports[i]
 		wg.Go(func() { readMsgs(ctx, c, v.iface, port, msgs) })
 	}
 	n := 0
