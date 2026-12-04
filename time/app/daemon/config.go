@@ -302,15 +302,8 @@ func (cfg *Config) Validate(lg *slog.Logger) error {
 }
 
 const (
-	defaultPriority = 128
-
-	defaultTxTimestampTimeout     = 0.01 // 10 ms (ptp4l 4.x default)
-	defaultSlowTxTimestampTimeout = 0.1  // 100 ms (CM4/CM5 MDIO PHY)
-
-	maxLatencyNS = 10_000_000 // 10 ms
-
-	defaultAnnounceReceiptTimeout = 3
-	minAnnounceReceiptTimeout     = 2
+	maxLatencyNS              = 10_000_000 // 10 ms
+	minAnnounceReceiptTimeout = 2
 )
 
 // validate checks the [ptp] table's values, in both modes.
@@ -575,6 +568,15 @@ type ptpServerSettings struct {
 	PTPMinorVersionReason    string
 	TxTimestampTimeoutReason string
 }
+
+const (
+	defaultPriority = 128
+
+	defaultTxTimestampTimeout     = 0.01 // 10 ms (ptp4l 4.x default)
+	defaultSlowTxTimestampTimeout = 0.1  // 100 ms (CM4/CM5 MDIO PHY)
+
+	defaultAnnounceReceiptTimeout = 3
+)
 
 // ptpServerSettings applies the hardware-dependent defaults to the
 // configuration, from the interface's driver flags and MAC address.
