@@ -76,11 +76,35 @@ func Cmd(progName string, args []string) {
 	lg := slog.New(handler)
 	slog.SetDefault(lg)
 	ver, buildDate := cmd.Version()
-	lg.Info("starting", "version", ver, "buildDate", buildDate, "configPath", configPath)
+	mode := "main"
+	if vars.ptpServer {
+		mode = "ptp-server"
+	}
+	lg.Info("starting", "mode", mode, "version", ver, "buildDate", buildDate, "configPath", configPath)
 	ctx := context.Background()
 	ctx, _ = cmd.CancelOnSignal(ctx, lg)
+	err = cfg.Validate(lg)
+	if err == nil && vars.ptpServer {
+		err = cfg.validatePTPServer()
+	}
+	if err == nil {
+		if vars.ptpServer {
+			err = runPTPServer(ctx, lg, cfg)
+		} else {
+			err = runMain(ctx, lg, cfg, vendors)
+		}
+	}
+	if err != nil {
+		cmd.ErrPrintln(progName, err)
+		os.Exit(exitCode(err))
+	}
+}
+
+// runMain runs satpulsed's main mode.
+func runMain(ctx context.Context, lg *slog.Logger, cfg *Config, vendors []gpsreg.Vendor) error {
 	ctx, cancelCause := context.WithCancelCause(ctx)
-	err = run(ctx, lg, cancelCause, cfg, vendors)
+	defer cancelCause(nil)
+	err := run(ctx, lg, cancelCause, cfg, vendors)
 	// run returns only after shutdown completes, so the cancellation cause is
 	// settled. A non-signal cause -- the scan worker sets one when the serial
 	// input disappears -- becomes the process error, so exitCode picks a
@@ -90,17 +114,11 @@ func Cmd(progName string, args []string) {
 			err = cause
 		}
 	}
-	if err != nil {
-		cmd.ErrPrintln(progName, err)
-		os.Exit(exitCode(err))
-	}
+	return err
 }
 
 func run(ctx context.Context, lg *slog.Logger, cancel context.CancelCauseFunc, cfg *Config, vendors []gpsreg.Vendor) error {
 	tStart := time.Now()
-	if err := cfg.Validate(lg); err != nil {
-		return err
-	}
 	clk, err := cfg.PHC.OpenClock(ctx, lg)
 	if err != nil {
 		// don't report an error if interrupted

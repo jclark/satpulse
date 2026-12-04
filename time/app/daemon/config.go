@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,9 @@ import (
 	"github.com/jclark/satpulse/time/internal/ts"
 	"github.com/jclark/satpulse/time/lib/ntpshm"
 	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/jclark/satpulse/time/lib/ptpmsg"
+	"github.com/jclark/satpulse/time/phc"
 	"github.com/jclark/satpulse/time/sockrefclock"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -89,25 +92,41 @@ type LeapSecondConfig struct {
 	After  uint8          `toml:"after"`
 }
 
+// PTPConfig holds the [ptp] table. Its keys other than those in
+// [ptp.server] are used by satpulsed in both modes.
 type PTPConfig struct {
-	ClockAccuracy           int64        `toml:"clockAccuracy"`
-	OffsetScaledLogVariance uint16       `toml:"offsetScaledLogVariance"`
-	AllanDeviation          float64      `toml:"allanDeviation"`
-	DomainNumber            uint8        `toml:"domainNumber"`
-	MajorSdoID              uint8        `toml:"majorSdoId"`
-	MinorSdoID              uint8        `toml:"minorSdoId"`
-	PTP4L                   *PTP4LConfig `toml:"ptp4l"`
-	Server                  ServerConfig `toml:"server"`
+	ClockAccuracy           int64                 `toml:"clockAccuracy"`
+	OffsetScaledLogVariance uint16                `toml:"offsetScaledLogVariance"`
+	AllanDeviation          float64               `toml:"allanDeviation"`
+	DomainNumber            uint8                 `toml:"domainNumber"`
+	MajorSdoID              uint8                 `toml:"majorSdoId"`
+	MinorSdoID              uint8                 `toml:"minorSdoId"`
+	Priority1               *uint8                `toml:"priority1"`
+	Priority2               *uint8                `toml:"priority2"`
+	ClockIdentity           *ptpmsg.ClockIdentity `toml:"clockIdentity"`
+	PTP4L                   *PTP4LConfig          `toml:"ptp4l"`
+	Server                  ServerConfig          `toml:"server"`
 }
 
 type PTP4LConfig struct {
 	UDSAddress string `toml:"udsAddress"`
 }
 
-// ServerConfig holds the [ptp.server] table, which configures a PTP server
-// to which satpulsed sends timing metadata over a Unix domain socket.
+// ServerConfig holds the [ptp.server] table: the socket of the timing
+// metadata protocol, and the settings of the PTP server that satpulsed
+// runs in PTP server mode.
 type ServerConfig struct {
-	SocketPath string `toml:"socketPath"`
+	SocketPath             string   `toml:"socketPath"`
+	PTPMinorVersion        *uint8   `toml:"ptpMinorVersion"`
+	ClockIdentityVersion   *uint8   `toml:"clockIdentityVersion"`
+	LogSyncInterval        int8     `toml:"logSyncInterval"`
+	LogAnnounceInterval    int8     `toml:"logAnnounceInterval"`
+	LogMinDelayReqInterval int8     `toml:"logMinDelayReqInterval"`
+	TxTimestampTimeout     *float64 `toml:"txTimestampTimeout"` // in seconds
+	IngressLatency         int64    `toml:"ingressLatency"`     // in nanoseconds
+	EgressLatency          int64    `toml:"egressLatency"`      // in nanoseconds
+	InitialListen          bool     `toml:"initialListen"`
+	AnnounceReceiptTimeout *uint8   `toml:"announceReceiptTimeout"`
 }
 
 type NTPConfig struct {
@@ -194,6 +213,7 @@ func defaultConfig() *Config {
 	cfg.Log.Dir = "/var/log/satpulse"
 	cfg.PTP.ClockAccuracy = 150
 	cfg.PTP.OffsetScaledLogVariance = ptpmsg.OffsetScaledLogVarianceUnknown
+	cfg.PTP.Server.LogAnnounceInterval = 1
 	cfg.Sync = phcsync.DefaultConfig()
 	return cfg
 }
@@ -281,12 +301,84 @@ func (cfg *Config) Validate(lg *slog.Logger) error {
 	return nil
 }
 
-// validate checks the [ptp] table's values.
+const (
+	defaultPriority = 128
+
+	defaultTxTimestampTimeout     = 0.01 // 10 ms (ptp4l 4.x default)
+	defaultSlowTxTimestampTimeout = 0.1  // 100 ms (CM4/CM5 MDIO PHY)
+
+	maxLatencyNS = 10_000_000 // 10 ms
+
+	defaultAnnounceReceiptTimeout = 3
+	minAnnounceReceiptTimeout     = 2
+)
+
+// validate checks the [ptp] table's values, in both modes.
 func (cfg *PTPConfig) validate() error {
-	if cfg.PTP4L != nil && cfg.Server.SocketPath != "" {
+	ptp4l := cfg.PTP4L != nil
+	if ptp4l && cfg.Server.SocketPath != "" {
 		return errors.New("ptp.ptp4l.udsAddress and ptp.server.socketPath cannot both be specified")
 	}
+	if ptp4l && (cfg.Priority1 != nil || cfg.Priority2 != nil || cfg.ClockIdentity != nil) {
+		return fmt.Errorf("ptp.priority1, ptp.priority2 and ptp.clockIdentity cannot be used with ptp.ptp4l")
+	}
+	if cfg.MajorSdoID > 0x0f {
+		return fmt.Errorf("ptp.majorSdoId must be between 0 and 15, got %d", cfg.MajorSdoID)
+	}
+	return cfg.Server.validate()
+}
+
+func (cfg *ServerConfig) validate() error {
+	if cfg.PTPMinorVersion != nil && *cfg.PTPMinorVersion > 1 {
+		return fmt.Errorf("ptp.server.ptpMinorVersion must be 0 or 1, got %d", *cfg.PTPMinorVersion)
+	}
+	if cfg.ClockIdentityVersion != nil && *cfg.ClockIdentityVersion > 1 {
+		return fmt.Errorf("ptp.server.clockIdentityVersion must be 0 or 1, got %d", *cfg.ClockIdentityVersion)
+	}
+	for _, v := range []struct {
+		name string
+		val  int8
+	}{
+		{"logSyncInterval", cfg.LogSyncInterval},
+		{"logAnnounceInterval", cfg.LogAnnounceInterval},
+		{"logMinDelayReqInterval", cfg.LogMinDelayReqInterval},
+	} {
+		if v.val < ptp.MinLogInterval || v.val > ptp.MaxLogInterval {
+			return fmt.Errorf("ptp.server.%s must be between %d and %d, got %d", v.name, ptp.MinLogInterval, ptp.MaxLogInterval, v.val)
+		}
+	}
+	if t := cfg.TxTimestampTimeout; t != nil {
+		if math.IsNaN(*t) || math.IsInf(*t, 0) || *t <= 0 {
+			return fmt.Errorf("ptp.server.txTimestampTimeout must be positive, got %v", *t)
+		}
+		if err := cfg.checkTxTimestampTimeout(secondsToDuration(*t)); err != nil {
+			return err
+		}
+	}
+	if cfg.IngressLatency < -maxLatencyNS || cfg.IngressLatency > maxLatencyNS {
+		return fmt.Errorf("ptp.server.ingressLatency must be between -%d and %d ns", maxLatencyNS, maxLatencyNS)
+	}
+	if cfg.EgressLatency < -maxLatencyNS || cfg.EgressLatency > maxLatencyNS {
+		return fmt.Errorf("ptp.server.egressLatency must be between -%d and %d ns", maxLatencyNS, maxLatencyNS)
+	}
+	if t := cfg.AnnounceReceiptTimeout; t != nil && *t < minAnnounceReceiptTimeout {
+		return fmt.Errorf("ptp.server.announceReceiptTimeout must be between %d and 255, got %d", minAnnounceReceiptTimeout, *t)
+	}
 	return nil
+}
+
+// checkTxTimestampTimeout checks that d, explicit or defaulted, is positive
+// and shorter than the Sync interval.
+func (cfg *ServerConfig) checkTxTimestampTimeout(d time.Duration) error {
+	syncInterval := ptp.LogIntervalDuration(cfg.LogSyncInterval)
+	if d <= 0 || d >= syncInterval {
+		return fmt.Errorf("ptp.server.txTimestampTimeout (%v) must be positive and shorter than the sync interval (%v)", d, syncInterval)
+	}
+	return nil
+}
+
+func secondsToDuration(s float64) time.Duration {
+	return time.Duration(math.Round(s * float64(time.Second)))
 }
 
 // wiring is the pulse wiring the table describes.
@@ -431,6 +523,132 @@ func (cfg *PTPConfig) ClockQuality() (ptpmsg.ClockQuality, error) {
 		ClockAccuracy:           acc,
 		OffsetScaledLogVariance: oslv,
 	}, nil
+}
+
+// validatePTPServer checks the settings that PTP server mode requires.
+func (cfg *Config) validatePTPServer() error {
+	if cfg.PHC.Interface == "" {
+		return configErrorf("phc.interface must be specified in PTP server mode")
+	}
+	if cfg.PTP.Server.SocketPath == "" {
+		return configErrorf("ptp.server.socketPath must be specified in PTP server mode")
+	}
+	if id := cfg.PTP.ClockIdentity; id != nil && *id == ptpmsg.AnyClockIdentity() {
+		return configErrorf("ptp.clockIdentity %s is reserved to designate all PTP Instances", id)
+	}
+	return cfg.PTP.checkSdoIDDomain()
+}
+
+// checkSdoIDDomain checks that the sdoId (majorSdoId and minorSdoId) and
+// domainNumber are a combination that IEEE 1588-2019 Table 2 permits for PTP
+// over UDP; the others are reserved or for other uses.
+func (cfg *PTPConfig) checkSdoIDDomain() error {
+	sdoID := cfg.sdoID()
+	if sdoID == 0 {
+		if cfg.DomainNumber > 127 {
+			return configErrorf("ptp.domainNumber must be between 0 and 127 when majorSdoId and minorSdoId are 0, got %d", cfg.DomainNumber)
+		}
+		return nil
+	}
+	if sdoID != 0x100 && (sdoID < 0x300 || sdoID > 0xffe) {
+		return configErrorf("sdoId 0x%03x (ptp.majorSdoId %d, ptp.minorSdoId %d) is reserved or not permitted for PTP over UDP", sdoID, cfg.MajorSdoID, cfg.MinorSdoID)
+	}
+	if cfg.DomainNumber < 128 || cfg.DomainNumber > 239 {
+		return configErrorf("ptp.domainNumber must be between 128 and 239 with sdoId 0x%03x, got %d", sdoID, cfg.DomainNumber)
+	}
+	return nil
+}
+
+func (cfg *PTPConfig) sdoID() uint16 {
+	return uint16(cfg.MajorSdoID)<<8 | uint16(cfg.MinorSdoID)
+}
+
+// clockIdentityExt is the final 2 octets of a clockIdentity derived from a
+// 6-byte MAC address under IEEE 1588-2019: "SP", for SatPulse.
+var clockIdentityExt = [2]byte{'S', 'P'}
+
+// ptpServerSettings holds the settings PTP server mode runs with, after
+// applying hardware-dependent defaults.
+type ptpServerSettings struct {
+	Instance                 ptp.Config
+	TxTimestampTimeout       time.Duration
+	PTPMinorVersionReason    string
+	TxTimestampTimeoutReason string
+}
+
+// ptpServerSettings applies the hardware-dependent defaults to the
+// configuration, from the interface's driver flags and MAC address.
+func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*ptpServerSettings, error) {
+	pc := &cfg.PTP
+	srv := &pc.Server
+	res := &ptpServerSettings{
+		Instance: ptp.Config{
+			DomainNumber:           pc.DomainNumber,
+			MajorSdoID:             pc.MajorSdoID,
+			MinorSdoID:             pc.MinorSdoID,
+			Priority1:              defaultPriority,
+			Priority2:              defaultPriority,
+			LogSyncInterval:        srv.LogSyncInterval,
+			LogAnnounceInterval:    srv.LogAnnounceInterval,
+			LogMinDelayReqInterval: srv.LogMinDelayReqInterval,
+			IngressLatency:         time.Duration(srv.IngressLatency),
+			EgressLatency:          time.Duration(srv.EgressLatency),
+			InitialListen:          srv.InitialListen,
+			AnnounceReceiptTimeout: defaultAnnounceReceiptTimeout,
+		},
+	}
+	inst := &res.Instance
+	if srv.AnnounceReceiptTimeout != nil {
+		inst.AnnounceReceiptTimeout = *srv.AnnounceReceiptTimeout
+	}
+	if pc.Priority1 != nil {
+		inst.Priority1 = *pc.Priority1
+	}
+	if pc.Priority2 != nil {
+		inst.Priority2 = *pc.Priority2
+	}
+	if srv.PTPMinorVersion != nil {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = *srv.PTPMinorVersion, "configured"
+	} else if driverFlags&phc.DriverNoPTPv21 != 0 {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = 0, "hardware does not timestamp PTPv2.1"
+	} else {
+		inst.PTPMinorVersion, res.PTPMinorVersionReason = 1, "default"
+	}
+	// In PTPv2.0 the majorSdoId nibble was transportSpecific and the
+	// minorSdoId octet was reserved.
+	if inst.PTPMinorVersion == 0 && pc.sdoID() != 0 {
+		return nil, configErrorf("ptp.majorSdoId and ptp.minorSdoId must be 0 with PTPv2.0 (ptp.server.ptpMinorVersion 0: %s)", res.PTPMinorVersionReason)
+	}
+	if pc.ClockIdentity != nil && !pc.ClockIdentity.IsZero() {
+		inst.ClockIdentity = *pc.ClockIdentity
+	} else {
+		version := inst.PTPMinorVersion
+		if srv.ClockIdentityVersion != nil {
+			version = *srv.ClockIdentityVersion
+		}
+		var id ptpmsg.ClockIdentity
+		var err error
+		if version == 0 {
+			id, err = ptpmsg.ClockIdentityFromMAC(mac)
+		} else {
+			id, err = ptpmsg.ClockIdentityFromNUI(mac, clockIdentityExt)
+		}
+		if err != nil {
+			return nil, configErrorf("cannot derive ptp.clockIdentity from the MAC address of interface %s (%v); set ptp.clockIdentity", cfg.PHC.Interface, err)
+		}
+		inst.ClockIdentity = id
+	}
+	txTimeout, reason := defaultTxTimestampTimeout, "default"
+	if srv.TxTimestampTimeout != nil {
+		txTimeout, reason = *srv.TxTimestampTimeout, "configured"
+	} else if driverFlags&phc.DriverSlowTxTS != 0 {
+		txTimeout, reason = defaultSlowTxTimestampTimeout, "hardware has slow TX timestamps"
+	}
+	res.TxTimestampTimeout, res.TxTimestampTimeoutReason = secondsToDuration(txTimeout), reason
+	if err := srv.checkTxTimestampTimeout(res.TxTimestampTimeout); err != nil {
+		return nil, &configError{err: err}
+	}
+	return res, nil
 }
 
 // ClockPath returns the path for the clock log file.
