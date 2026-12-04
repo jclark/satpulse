@@ -92,6 +92,36 @@ func TestControllerGrandmasterLeapState(t *testing.T) {
 	}
 }
 
+// TestControllerGrandmasterLeapStateWithoutSamples checks that the leap
+// second state follows time after the PHC has lost sync and no samples
+// arrive.
+func TestControllerGrandmasterLeapStateWithoutSamples(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		leap := ptime.LeapSecondOnDate(time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC), 37, 38)
+		f := newGrandmasterController(t, leap)
+		f.track(t, leap.OffChangeTime.Add(-60*time.Second))
+		f.request(t).complete(nil)
+		f.c.Pause(time.Now())
+		lost := f.request(t)
+		checkGrandmasterSettings(t, lost.settings, 37, ptpmsg.Leap61, false)
+		lost.complete(nil)
+		for range 4 * 60 {
+			time.Sleep(250 * time.Millisecond)
+			f.elapsed += 250 * time.Millisecond
+			f.tick()
+			synctest.Wait()
+			select {
+			case req := <-f.conn.requests:
+				checkGrandmasterSettings(t, req.settings, 38, 0, false)
+				req.complete(nil)
+				return
+			default:
+			}
+		}
+		t.Fatal("controller did not send the leap second state after the leap")
+	})
+}
+
 // A target returning to an earlier confirmed value must be sent after the
 // outstanding SET, regardless of whether that outstanding operation succeeds.
 func TestControllerGrandmasterChangedTarget(t *testing.T) {

@@ -254,10 +254,10 @@ implement the receiving end:
   accepting it and closing it at once.
 - satpulsed sends the complete metadata on connecting and again on every
   change. Each line replaces the last.
-- When the connection closes, the time source has gone: the server
-  advertises clockClass 52 with clockAccuracy and offsetScaledLogVariance
-  unknown and timeTraceable and frequencyTraceable FALSE, if it was
-  advertising a traceable clock, as satpulsed itself does on losing sync.
+- When the connection closes, the time source has gone: unless the server
+  is still advertising its initial values, it advertises clockClass 52 with
+  clockAccuracy and offsetScaledLogVariance unknown, timeSource internal
+  oscillator (0xA0), and timeTraceable and frequencyTraceable FALSE.
   This covers satpulsed crashing, which with ptp4l leaves clockClass 6
   advertised.
 - The server ignores members it does not know, so that later versions of
