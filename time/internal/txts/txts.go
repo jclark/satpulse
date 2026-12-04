@@ -124,6 +124,7 @@ type owner struct {
 	pending     []pendingSend // in the order sent, so deadlines increase
 	events      []Event       // events to report
 	loggedNoExp bool
+	reopenFails bool // whether a failure to reopen has been logged since the last success
 }
 
 type pendingSend struct {
@@ -234,8 +235,17 @@ func (o *owner) reopenConn(ctx context.Context) {
 	o.pending = o.pending[:0]
 	conn, err := o.s.reopen()
 	if err != nil {
-		o.s.lg.Warn("cannot reopen the socket for TX timestamps", "err", err)
+		if o.reopenFails {
+			o.s.lg.Debug("cannot reopen the socket for TX timestamps", "err", err)
+		} else {
+			o.s.lg.Warn("cannot reopen the socket for TX timestamps", "err", err)
+			o.reopenFails = true
+		}
 		return
+	}
+	if o.reopenFails {
+		o.s.lg.Info("reopened the socket for TX timestamps")
+		o.reopenFails = false
 	}
 	o.conn = conn
 	o.rd = startReader(ctx, conn, o.s.lg)
