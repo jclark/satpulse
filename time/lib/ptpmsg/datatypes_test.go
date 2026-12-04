@@ -1,9 +1,13 @@
 package ptpmsg
 
 import (
+	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/jclark/satpulse/gps/ptime"
 )
 
 func TestDurationToClockAccuracy(t *testing.T) {
@@ -178,5 +182,117 @@ func TestAdevToOffsetScaledLogVariance(t *testing.T) {
 				t.Fatalf("AdevToOffsetScaledLogVariance(%g, %g) = 0x%04X, want 0x%04X", tt.adev, tt.tau, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestClockIdentityFromMAC(t *testing.T) {
+	ext := [2]byte{0x53, 0x50}
+	tests := []struct {
+		name      string
+		nui       bool
+		mac       []byte
+		expect    ClockIdentity
+		expectErr bool
+	}{
+		{"EUI-48", false, []byte{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33}, ClockIdentity{0xdc, 0xa6, 0x32, 0xff, 0xfe, 0x11, 0x22, 0x33}, false},
+		{"EUI-64", false, []byte{1, 2, 3, 4, 5, 6, 7, 8}, ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, false},
+		{"bad length", false, []byte{1, 2, 3}, ClockIdentity{}, true},
+		{"NUI-48", true, []byte{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33}, ClockIdentity{0xdc, 0xa6, 0x32, 0x11, 0x22, 0x33, 0x53, 0x50}, false},
+		{"NUI-64", true, []byte{1, 2, 3, 4, 5, 6, 7, 8}, ClockIdentity{1, 2, 3, 4, 5, 6, 7, 8}, false},
+		{"NUI bad length", true, []byte{1, 2, 3}, ClockIdentity{}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got ClockIdentity
+			var err error
+			if tc.nui {
+				got, err = ClockIdentityFromNUI(tc.mac, ext)
+			} else {
+				got, err = ClockIdentityFromMAC(tc.mac)
+			}
+			if tc.expectErr {
+				if err == nil {
+					t.Fatalf("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("got %v, want %v", got, tc.expect)
+			}
+		})
+	}
+}
+
+func TestParseClockIdentity(t *testing.T) {
+	tests := []struct {
+		s         string
+		expect    ClockIdentity
+		expectErr bool
+	}{
+		{s: "dca632.fffe.112233", expect: ClockIdentity{0xdc, 0xa6, 0x32, 0xff, 0xfe, 0x11, 0x22, 0x33}},
+		{s: "DCA632.FFFE.112233", expect: ClockIdentity{0xdc, 0xa6, 0x32, 0xff, 0xfe, 0x11, 0x22, 0x33}},
+		{s: "", expectErr: true},
+		{s: "dc:a6:32:ff:fe:11:22:33", expectErr: true},
+		{s: "dca632.fffe.11223", expectErr: true},
+		{s: "dca632.fffe.11223z", expectErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.s, func(t *testing.T) {
+			got, err := ParseClockIdentity(tc.s)
+			if tc.expectErr {
+				if err == nil {
+					t.Fatalf("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("got %v, want %v", got, tc.expect)
+			}
+			if s := got.String(); s != "dca632.fffe.112233" {
+				t.Errorf("String() = %q", s)
+			}
+		})
+	}
+}
+
+func TestTimestamp(t *testing.T) {
+	tests := []struct {
+		name       string
+		t          ptime.Time
+		expect     Timestamp
+		expectTime ptime.Time
+	}{
+		{"zero", 0, Timestamp{}, 0},
+		{"negative", -100, Timestamp{}, 0},
+		{"2026", ptime.Time(1796100000*1_000_000_000 + 123456789), Timestamp{SecondsLSB: 1796100000, Nanoseconds: 123456789}, ptime.Time(1796100000*1_000_000_000 + 123456789)},
+		{"above 32 bits", ptime.Time((1<<32+42)*1_000_000_000 + 999999999), Timestamp{SecondsMSB: 1, SecondsLSB: 42, Nanoseconds: 999999999}, ptime.Time((1<<32+42)*1_000_000_000 + 999999999)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := TimestampFromTime(tc.t)
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("TimestampFromTime: got %+v, want %+v", got, tc.expect)
+			}
+			if back := got.Time(); back != tc.expectTime {
+				t.Errorf("Time: got %d, want %d", back, tc.expectTime)
+			}
+		})
+	}
+}
+
+func TestClockQualityJSON(t *testing.T) {
+	cq := ClockQuality{ClockClass: ClockClassSyncPrimaryRef, ClockAccuracy: ClockAccuracyWithin100ns, OffsetScaledLogVariance: 0x4e5d}
+	b, err := json.Marshal(cq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expect := `{"clockClass":6,"clockAccuracy":33,"offsetScaledLogVariance":20061}`; string(b) != expect {
+		t.Errorf("got  %s\nwant %s", b, expect)
 	}
 }
