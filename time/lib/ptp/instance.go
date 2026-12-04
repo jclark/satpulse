@@ -274,6 +274,30 @@ func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output {
 	return out
 }
 
+// SetTimingMetadata sets the timing metadata that inst advertises, and
+// reports whether it changed.
+func (inst *Instance) SetTimingMetadata(md TimingMetadata) (changed bool) {
+	changed = md != inst.md
+	inst.md = md
+	return changed
+}
+
+// SourceLost tells inst that its source of timing metadata has gone. If it
+// was advertising a traceable time, it then advertises clockClass 52, with
+// clockAccuracy and offsetScaledLogVariance unknown and no traceability.
+func (inst *Instance) SourceLost() {
+	if !inst.md.TimeTraceable {
+		return
+	}
+	inst.md.ClockQuality = ptpmsg.ClockQuality{
+		ClockClass:              ptpmsg.ClockClassDegradedA,
+		ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+		OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
+	}
+	inst.md.TimeTraceable = false
+	inst.md.FrequencyTraceable = false
+}
+
 func (inst *Instance) matchDomain(h *ptpmsg.Header) bool {
 	return h.DomainNumber == inst.cfg.DomainNumber &&
 		h.MajorSdoID() == inst.cfg.MajorSdoID &&
@@ -357,28 +381,4 @@ func mustMarshal(m encoding.BinaryMarshaler) []byte {
 		panic(err)
 	}
 	return b
-}
-
-// SetTimingMetadata sets the timing metadata that inst advertises, and
-// reports whether it changed.
-func (inst *Instance) SetTimingMetadata(md TimingMetadata) (changed bool) {
-	changed = md != inst.md
-	inst.md = md
-	return changed
-}
-
-// SourceLost tells inst that its source of timing metadata has gone. If it
-// was advertising a traceable time, it then advertises clockClass 52, with
-// clockAccuracy and offsetScaledLogVariance unknown and no traceability.
-func (inst *Instance) SourceLost() {
-	if !inst.md.TimeTraceable {
-		return
-	}
-	inst.md.ClockQuality = ptpmsg.ClockQuality{
-		ClockClass:              ptpmsg.ClockClassDegradedA,
-		ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
-		OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
-	}
-	inst.md.TimeTraceable = false
-	inst.md.FrequencyTraceable = false
 }
