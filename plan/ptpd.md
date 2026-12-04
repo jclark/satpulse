@@ -813,9 +813,10 @@ config error.
 - `-p/--ptp-server` selects server mode. `-d/--serial-device` with `-p` is
   a usage error. The other flags apply as in normal mode: `-f`, `-v`, `-s`,
   `-w`, `-V`, `-h`. As in normal mode, `--wait` sets `cfg.PHC.Wait`, and
-  server mode waits for the interface to exist and be up when
-  `cfg.PHC.Wait` is set, so `--wait` and `[phc] wait` behave the same;
-  carrier is waited for either way (see Carrier).
+  server mode waits for the interface to exist when `cfg.PHC.Wait` is
+  set, so `--wait` and `[phc] wait` behave the same. It waits for the
+  interface to be up, and for carrier, either way (see Carrier): the
+  driver flags of a CM4 or CM5 are known only once it is up.
 - `daemon.Cmd` loads and validates the configuration and sets up logging
   for both modes, then runs either the normal mode or server mode, with the
   same exit codes. Its startup message includes the mode, so the two

@@ -41,14 +41,7 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 	}
 	defer w.Close()
 	if cfg.PHC.Wait {
-		// Wait for the interface to be up, as ts.OpenClock does: until then
-		// a CM4 or CM5 MAC has not attached its PHY, whose ID decides the
-		// driver flags.
-		err := ts.WaitIface(ctx, lg, w, nil, "does not exist", ifaceExistTimeout)
-		if err == nil {
-			err = ts.WaitIface(ctx, lg, w, func(flags net.Flags) bool { return flags&net.FlagUp != 0 }, "is down", 0)
-		}
-		if err != nil {
+		if err := ts.WaitIface(ctx, lg, w, nil, "does not exist", ifaceExistTimeout); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -58,6 +51,15 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 	iface, err := net.InterfaceByName(ifname)
 	if err != nil {
 		return fmt.Errorf("interface %s: %w", ifname, err)
+	}
+	// Wait for the interface to be up even without --wait, since serving
+	// needs carrier anyway: until then a CM4 or CM5 MAC has not attached its
+	// PHY, whose ID decides the driver flags.
+	if err := ts.WaitIface(ctx, lg, w, func(flags net.Flags) bool { return flags&net.FlagUp != 0 }, "is down", 0); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 	driverFlags, err := phc.IfDriverFlags(ifname)
 	if err != nil {
