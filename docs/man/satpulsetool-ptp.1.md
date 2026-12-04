@@ -62,7 +62,7 @@ Requires **\-l**.
 : Send test Sync messages and show the hardware transmit timestamp of each, and how long after sending it arrived.
 At the end, it shows for each PTP version how many Syncs were sent, how many transmit timestamps arrived,
 the minimum, median and maximum time they took to arrive,
-and whether the kernel supports explicit timestamp keys (`SCM_TS_OPT_ID`, Linux 6.13 and later).
+and, once a Sync has been sent, whether the kernel supports explicit timestamp keys (`SCM_TS_OPT_ID`, Linux 6.13 and later).
 
 **\-\-ptp\-minor\-version** **0**\|**1**
 : Send only Syncs with PTP version 2.0 (**0**) or 2.1 (**1**).
@@ -90,7 +90,7 @@ or a `data` string with the message's bytes in hex.
 With **\-s**, a Sync object has an `interface` string, the `sequenceId` and `minorVersionPTP`,
 and either the transmit `timestamp` and the `delay` until it arrived, or an `error` string;
 a final summary object for each PTP version has an `interface` string, the `minorVersionPTP`,
-`sent` and `timestamped` counts, `minDelay`, `medianDelay` and `maxDelay` if any timestamps arrived, and an `explicitKeys` boolean.
+`sent` and `timestamped` counts, `minDelay`, `medianDelay` and `maxDelay` if any timestamps arrived, and an `explicitKeys` boolean once a Sync has been sent.
 
 # EXIT STATUS
 

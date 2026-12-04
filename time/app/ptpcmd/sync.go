@@ -52,7 +52,7 @@ type syncSummary struct {
 	MinDelay     float64 `json:"minDelay,omitzero"`
 	MedianDelay  float64 `json:"medianDelay,omitzero"`
 	MaxDelay     float64 `json:"maxDelay,omitzero"`
-	ExplicitKeys bool    `json:"explicitKeys"`
+	ExplicitKeys *bool   `json:"explicitKeys,omitempty"` // nil if not known
 	delays       []time.Duration
 }
 
@@ -157,10 +157,20 @@ func testSync(minorVersion uint8, clockID ptpmsg.ClockIdentity, seq uint16) *ptp
 
 // finishSync shows a summary for each PTP minor version.
 func finishSync(sums []syncSummary, counterKeys *atomic.Bool, out printer) error {
+	// The kernel's support for explicit keys is known once a Sync has been
+	// sent, or once a send has fallen back to the socket's counter.
+	sent := 0
+	for _, sum := range sums {
+		sent += sum.Sent
+	}
+	var explicit *bool
+	if sent > 0 || counterKeys.Load() {
+		explicit = new(!counterKeys.Load())
+	}
 	timestamped := 0
 	for _, sum := range sums {
 		sum.Timestamped = len(sum.delays)
-		sum.ExplicitKeys = !counterKeys.Load()
+		sum.ExplicitKeys = explicit
 		if len(sum.delays) > 0 {
 			slices.Sort(sum.delays)
 			sum.MinDelay = sum.delays[0].Seconds()
@@ -194,11 +204,14 @@ func (r syncResult) String() string {
 }
 
 func (s syncSummary) String() string {
-	keys := "explicit"
-	if !s.ExplicitKeys {
-		keys = "socket counter"
+	str := fmt.Sprintf("version=2.%d sent=%d timestamped=%d", s.MinorVersion, s.Sent, s.Timestamped)
+	if s.ExplicitKeys != nil {
+		keys := "explicit"
+		if !*s.ExplicitKeys {
+			keys = "socket counter"
+		}
+		str += " keys=" + keys
 	}
-	str := fmt.Sprintf("version=2.%d sent=%d timestamped=%d keys=%s", s.MinorVersion, s.Sent, s.Timestamped, keys)
 	if s.Timestamped > 0 {
 		str += fmt.Sprintf(" delay min=%s median=%s max=%s",
 			formatDelay(s.MinDelay), formatDelay(s.MedianDelay), formatDelay(s.MaxDelay))
