@@ -246,7 +246,7 @@ func (a ClockAccuracy) String() string {
 
 func (a ClockAccuracy) Description() string {
 	if len(clockAccuracyWithin) != int(ClockAccuracyGreater10s-ClockAccuracyWithin1ps) {
-		panic("clockAccuracyWithing array is not correct")
+		panic("clockAccuracyWithin array is not correct")
 	}
 	if a >= ClockAccuracyWithin1ps && a < ClockAccuracyGreater10s {
 		st := clockAccuracyWithin[a-ClockAccuracyWithin1ps]
@@ -292,8 +292,8 @@ func (ti TimeInterval) String() string {
 //
 // tau is the averaging time in seconds (standard PTP default is 1.0 second);
 // it must be finite and positive.
-// Allan deviaton is numerically in seconds when tau=1.0 (e.g. of the order of 1e-9 for nanosecond-level stability).
-// This if for a non-dynamic estimate of offsetScaledLogVariance,
+// Allan deviation is numerically in seconds when tau=1.0 (e.g. of the order of 1e-9 for nanosecond-level stability).
+// This is for a non-dynamic estimate of offsetScaledLogVariance,
 // so no hysteresis requirement is applied.
 func AdevToOffsetScaledLogVariance(adev, tau float64) uint16 {
 	if adev <= 0 || math.IsNaN(adev) || math.IsInf(adev, 0) {

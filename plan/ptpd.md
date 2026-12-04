@@ -52,7 +52,7 @@ With `ptpMinorVersion = 1`, `initialListen = true` and
 Request-Response Default PTP Profile of IEEE 1588-2019;
 `docs/setup/ptpd.md` states this for users.
 
-## Prerequisite: `time/lib/ptpmsg` and `ptpgm` renames (PR 577)
+## Prerequisite: `time/lib/ptpmsg` (PR 577)
 
 A pure refactor with no behaviour change, landing as its own PR before any
 other phase.
@@ -71,14 +71,6 @@ from there directly (no forwarding aliases in `pmc`):
 `pmc.MgmtMsgPrefix` embeds `ptpmsg.Header`. The package is named `ptpmsg`,
 not `ptp`, so that `time/lib/ptp` can hold the protocol itself (see
 Package structure).
-
-In `time/internal/ptpgm`, the types that track and send the grandmaster
-settings are renamed so that they no longer read as the grandmaster itself:
-`Grandmaster` becomes `Updater` (`NewGrandmaster` becomes `NewUpdater`),
-`GrandmasterProps` becomes `Props`, and `GrandmasterUpdateRequest` becomes
-`UpdateRequest`. `Config`, `SyncState` and `PTP4LWorker`, which names the
-update protocol, keep their names. This makes room for the grandmaster
-implementation in `ptpgm`.
 
 ## Package structure
 
@@ -968,7 +960,7 @@ packet's source address.
 
 All phases build on the prerequisite, PR 577. Phases 1, 2a and 3 take
 their code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd`
-itself (PR 576): once phases 1 to 3 are merged, master is merged into
+itself (PR 576): once phases 1, 2a and 3 are merged, master is merged into
 `ptpd`, whose new commits then replace PTP management with the channel's
 receiving end, so that its diff against master is phase 4 alone.
 
@@ -981,7 +973,7 @@ receiving end, so that its diff against master is phase 4 alone.
       own.
 3. **Timing metadata channel** (depends on 577): `ptp.TimingMetadata`,
    satpulsed's sending end, and the page documenting the channel.
-4. **PTP server** (depends on 1, 2 and 3): `ptp.Instance`, the
+4. **PTP server** (depends on 2a and 3): `ptp.Instance`, the
    `InstanceWorker` and its components including the receiving end of the
    channel, server mode and its configuration, the unit, packaging and
    docs.
