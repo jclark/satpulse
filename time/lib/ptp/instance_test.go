@@ -472,3 +472,37 @@ func TestTimingMetadata(t *testing.T) {
 		}
 	}
 }
+
+// TestContractViolations checks that misuse of an Instance panics.
+func TestContractViolations(t *testing.T) {
+	tests := []struct {
+		name string
+		f    func()
+	}{
+		{"log interval too large", func() {
+			cfg := testConfig(1)
+			cfg.LogAnnounceInterval = MaxLogInterval + 1
+			NewInstance(cfg)
+		}},
+		{"log interval too small", func() {
+			cfg := testConfig(1)
+			cfg.LogSyncInterval = MinLogInterval - 1
+			NewInstance(cfg)
+		}},
+		{"network up twice", func() {
+			inst := testInstance(1)
+			inst.NetworkUp(time.Unix(0, 0))
+			inst.NetworkUp(time.Unix(1, 0))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("no panic")
+				}
+			}()
+			tc.f()
+		})
+	}
+}

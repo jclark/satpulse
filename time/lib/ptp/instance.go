@@ -2,6 +2,7 @@ package ptp
 
 import (
 	"encoding"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -19,7 +20,7 @@ type Config struct {
 	Priority1              uint8
 	Priority2              uint8
 	PTPMinorVersion        uint8 // 0 for PTPv2.0, as linuxptp 3.1.1 sends; 1 for PTPv2.1
-	LogSyncInterval        int8
+	LogSyncInterval        int8  // from MinLogInterval to MaxLogInterval, as are the others
 	LogAnnounceInterval    int8
 	LogMinDelayReqInterval int8
 	IngressLatency         time.Duration // subtracted from RX timestamps
@@ -66,9 +67,21 @@ const (
 	portNumber     = 1
 )
 
+// MinLogInterval and MaxLogInterval bound the log message intervals in a
+// Config.
+const (
+	MinLogInterval = -7
+	MaxLogInterval = 7
+)
+
 // NewInstance returns an Instance with the given configuration. Until
 // SetTimingMetadata is called, it advertises InitialTimingMetadata.
 func NewInstance(cfg Config) *Instance {
+	for _, v := range []int8{cfg.LogSyncInterval, cfg.LogAnnounceInterval, cfg.LogMinDelayReqInterval} {
+		if v < MinLogInterval || v > MaxLogInterval {
+			panic(fmt.Sprintf("ptp.NewInstance: log interval %d out of range", v))
+		}
+	}
 	return &Instance{
 		cfg:              cfg,
 		syncInterval:     LogIntervalDuration(cfg.LogSyncInterval),
@@ -123,8 +136,12 @@ type Output struct {
 // NetworkUp tells inst that it can send on the network, from now. An
 // Announce is due at once and the first Sync one Sync interval later, unless
 // the port has still to wait in LISTENING; it then starts waiting afresh,
-// since it could not listen while the network was down.
+// since it could not listen while the network was down. It must not be
+// called while the network is up.
 func (inst *Instance) NetworkUp(now time.Time) Output {
+	if inst.up {
+		panic("ptp.Instance.NetworkUp: the network is already up")
+	}
 	inst.up = true
 	inst.syncPending = false
 	if !inst.listened {
