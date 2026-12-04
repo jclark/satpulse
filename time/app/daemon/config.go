@@ -97,10 +97,17 @@ type PTPConfig struct {
 	MajorSdoID              uint8        `toml:"majorSdoId"`
 	MinorSdoID              uint8        `toml:"minorSdoId"`
 	PTP4L                   *PTP4LConfig `toml:"ptp4l"`
+	Server                  ServerConfig `toml:"server"`
 }
 
 type PTP4LConfig struct {
 	UDSAddress string `toml:"udsAddress"`
+}
+
+// ServerConfig holds the [ptp.server] table, which configures a PTP server
+// to which satpulsed sends timing metadata over a Unix domain socket.
+type ServerConfig struct {
+	SocketPath string `toml:"socketPath"`
 }
 
 type NTPConfig struct {
@@ -267,6 +274,17 @@ func (cfg *Config) Validate(lg *slog.Logger) error {
 	}
 	if err := cfg.Stream.Validate(); err != nil {
 		return &configError{err: err}
+	}
+	if err := cfg.PTP.validate(); err != nil {
+		return &configError{err: err}
+	}
+	return nil
+}
+
+// validate checks the [ptp] table's values.
+func (cfg *PTPConfig) validate() error {
+	if cfg.PTP4L != nil && cfg.Server.SocketPath != "" {
+		return errors.New("ptp.ptp4l.udsAddress and ptp.server.socketPath cannot both be specified")
 	}
 	return nil
 }

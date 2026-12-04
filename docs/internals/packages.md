@@ -222,7 +222,7 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/timemsg` buffers recent GPS time messages from a receiver and provides methods to retrieve consecutive, second-aligned messages and pulse offset corrections for time synchronization. It receives messages from `time/internal/gpsevent` and provides them to `time/internal/phcsync`. It isolates `time/internal/phcsync` from the complexities of `gps/gpsprot`.
 
-`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine.
+`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine; the setter for a server listening on a Unix domain socket sends them over it as a line of JSON.
 
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 
@@ -249,6 +249,8 @@ These packages are the main building blocks for satpulsed; they are in the appli
 These packages are reusable libraries for time synchronization. They are in the library layer.
 
 `time/lib/ptpmsg` defines IEEE 1588 data types and PTP messages.
+
+`time/lib/ptp` implements the subset of PTP that SatPulse's PTP server uses. It defines `TimingMetadata`, the values that a grandmaster takes from its time source, which satpulsed sends to the server as lines of JSON over a Unix domain socket.
 
 `time/lib/pmc` implements a PTP management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
 

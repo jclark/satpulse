@@ -11,8 +11,8 @@ type Config struct {
 
 // Setter sets the settings advertised by the PTP instance acting as
 // grandmaster, using a protocol specific to the PTP implementation.
-// Set must not block. Close sets the last settings passed to Set if
-// they have not yet been set, and then releases the Setter's resources.
+// Set must not block. Close finishes with the last settings passed to Set,
+// as the protocol requires, and then releases the Setter's resources.
 type Setter interface {
 	Set(gs ptpmsg.GrandmasterSettings)
 	Close()
@@ -100,4 +100,16 @@ func leapFlags(leapTonight ptime.LeapSecondKind) ptpmsg.TimeFlags {
 		return ptpmsg.Leap59
 	}
 	return 0
+}
+
+// putLatest puts v in mailbox, a channel with capacity 1, replacing any value
+// its receiver has not yet taken. Its caller must be the only sender.
+func putLatest[T any](mailbox chan T, v T) {
+	for {
+		select {
+		case mailbox <- v:
+			return
+		case <-mailbox:
+		}
+	}
 }

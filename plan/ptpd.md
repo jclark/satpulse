@@ -250,23 +250,26 @@ The semantics are PTP's, not satpulsed's, so that another PTP server can
 implement the receiving end:
 
 - The server listens; satpulsed connects. The server accepts one
-  connection at a time and refuses another while one is open.
+  connection at a time and refuses another while one is open, by
+  accepting it and closing it at once.
 - satpulsed sends the complete metadata on connecting and again on every
   change. Each line replaces the last.
-- When the connection closes, the time source has gone: the server
-  advertises clockClass 52 with clockAccuracy and offsetScaledLogVariance
-  unknown and timeTraceable and frequencyTraceable FALSE, if it was
-  advertising a traceable clock, as satpulsed itself does on losing sync.
+- When the connection closes, the time source has gone: unless the server
+  is still advertising its initial values, it advertises clockClass 52 with
+  clockAccuracy and offsetScaledLogVariance unknown, timeSource internal
+  oscillator (0xA0), and timeTraceable and frequencyTraceable FALSE.
   This covers satpulsed crashing, which with ptp4l leaves clockClass 6
   advertised.
-- A line that does not decode strictly, or is too long, closes the
-  connection.
+- The server ignores members it does not know, so that later versions of
+  satpulsed can add members. A line that is not a JSON object with each
+  member, of the right type, or that is too long, closes the connection.
 - Until the first metadata arrives, the server advertises clockClass 248,
   clockAccuracy 0xFE, offsetScaledLogVariance 0xFFFF, timeSource internal
   oscillator (0xA0), and timeTraceable and frequencyTraceable FALSE: the
   values of a clock with no traceability.
-- satpulsed retries the connection every few seconds, so either process can
-  start first.
+- satpulsed tries to connect again 5 seconds after it cannot connect or the
+  server closes the connection, so either process can start first and a
+  server that keeps closing the connection is not reconnected to in a loop.
 
 The socket is at `ptp.server.socketPath`, which both processes read from
 the shared `satpulse.toml`, so another PTP server implementing the channel
@@ -288,8 +291,8 @@ only one way stays valid.
 
 How this avoids the edge cases of PTP management:
 
-- A restarted server gets the metadata at once, since satpulsed resends it
-  on connecting (#456).
+- A restarted server gets the metadata when satpulsed reconnects, since
+  satpulsed resends it on connecting (#456).
 - No confirmations, retries, timeouts or one request at a time: while
   connected a write is delivered, and reconnecting resends everything.
   `PTP4LSetter`'s retries are not needed on this path.

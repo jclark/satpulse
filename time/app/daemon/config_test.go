@@ -142,6 +142,22 @@ name = "BKK"
 auth.anyUser = true
 `,
 		},
+		{
+			name: "ptp.server.socketPath",
+			toml: `
+[ptp]
+server.socketPath = "/run/satpulse-ptp/metadata.sock"
+`,
+		},
+		{
+			name: "ptp.ptp4l.udsAddress and ptp.server.socketPath",
+			toml: `
+[ptp]
+ptp4l.udsAddress = "/var/run/ptp4l"
+server.socketPath = "/run/satpulse-ptp/metadata.sock"
+`,
+			expectErr: true,
+		},
 	}
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range tests {
