@@ -250,7 +250,7 @@ These packages are reusable libraries for time synchronization. They are in the 
 
 `time/lib/ptpmsg` defines IEEE 1588 data types and PTP messages.
 
-`time/lib/ptp` implements the subset of PTP that SatPulse's PTP server uses. It defines `TimingMetadata`, the values that a grandmaster takes from its time source, which satpulsed sends to the server as lines of JSON over a Unix domain socket.
+`time/lib/ptp` implements the subset of PTP that SatPulse's PTP server uses. It defines `TimingMetadata`, the values that a grandmaster takes from its time source, which satpulsed sends to the server as lines of JSON over a Unix domain socket. `Instance` is the protocol core: it holds the state of the server's PTP Instance, builds the messages it sends and handles those it receives, and does no I/O.
 
 `time/lib/pmc` implements a PTP management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
 
