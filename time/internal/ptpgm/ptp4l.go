@@ -37,13 +37,7 @@ func NewPTP4LSetter(client *pmc.Client, lg *slog.Logger) *PTP4LSetter {
 
 // Set implements Setter. The settings replace any that the worker has not yet taken.
 func (s *PTP4LSetter) Set(gs ptpmsg.GrandmasterSettings) {
-	for {
-		select {
-		case s.mailbox <- gs:
-			return
-		case <-s.mailbox:
-		}
-	}
+	putLatest(s.mailbox, gs)
 }
 
 // Close implements Setter. It waits for the worker to exit, which takes at most

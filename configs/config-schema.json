@@ -432,6 +432,14 @@
           "required": [
             "udsAddress"
           ]
+        },
+        "server": {
+          "type": "object",
+          "properties": {
+            "socketPath": {
+              "type": "string"
+            }
+          }
         }
       }
     },

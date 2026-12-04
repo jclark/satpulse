@@ -212,13 +212,18 @@ before=36
 ## `ptp` table
 
 SatPulse can update a PTP server (called *grandmaster* in traditional PTP terminology) with metadata about the time.
-Currently the only supported server is `ptp4l`. Updating `ptp4l` is enabled by specifying the `ptp4l.udsAddress`.
+It can update `ptp4l` using PTP management, which is enabled by specifying `ptp4l.udsAddress`,
+or a PTP server that reads timing metadata as lines of JSON from a Unix domain socket, which is enabled by specifying `server.socketPath`.
 
 The `ptp` table controls this. It can have the following keys:
 
 * `ptp4l.udsAddress` - a string giving the path of the Unix domain socket used by ptp4l for PTP management. By default
    ptp4l uses `/var/run/ptp4l`, but it can be changed with the ptp4l `uds_address` option. This key must be supplied
    to enable SatPulse to update ptp4l.
+* `server.socketPath` - a string giving the path of the Unix domain socket on which a PTP server listens for timing metadata;
+   satpulsed connects to it and sends the clock quality and traceability of the time it provides;
+   while it cannot connect, it tries again every 5 seconds.
+   Cannot be used with `ptp4l.udsAddress`.
 * `domainNumber` - the PTP domain number; this defaults to 0
 * `majorSdoId` - the PTP majorSdoId; this defaults to 0; in earlier versions of the PTP standard this is called `transportSpecific`
 * `minorSdoId` - the PTP minorSdoId; this defaults to 0
