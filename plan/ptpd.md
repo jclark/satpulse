@@ -52,7 +52,7 @@ With `ptpMinorVersion = 1`, `initialListen = true` and
 Request-Response Default PTP Profile of IEEE 1588-2019;
 `docs/setup/ptpd.md` states this for users.
 
-## Prerequisite: `time/lib/ptpmsg` and `ptpgm` renames (PR 577)
+## Prerequisite: `time/lib/ptpmsg` (PR 577)
 
 A pure refactor with no behaviour change, landing as its own PR before any
 other phase.
@@ -72,13 +72,26 @@ from there directly (no forwarding aliases in `pmc`):
 not `ptp`, so that `time/lib/ptp` can hold the protocol itself (see
 Package structure).
 
-In `time/internal/ptpgm`, the types that track and send the grandmaster
-settings are renamed so that they no longer read as the grandmaster itself:
-`Grandmaster` becomes `Updater` (`NewGrandmaster` becomes `NewUpdater`),
-`GrandmasterProps` becomes `Props`, and `GrandmasterUpdateRequest` becomes
-`UpdateRequest`. `Config`, `SyncState` and `PTP4LWorker`, which names the
-update protocol, keep their names. This makes room for the grandmaster
-implementation in `ptpgm`.
+## Prerequisite: grandmaster updates through a `Setter` (PR 583)
+
+A refactor on top of 577, so that satpulsed can update a PTP implementation
+other than ptp4l. `ptpgm.Grandmaster` both worked out the settings to
+advertise and managed sending them to ptp4l, with replies, retries and a
+shutdown protocol specific to PTP management. It is split in two:
+
+- `ptpgm.Updater`, which phcsync calls with `Update(state, leap)` on every
+  tick and with `Close()`, produces `ptpmsg.GrandmasterSettings` (clock
+  quality, UTC offset, time flags and time source), holds back NoSync
+  until the first InSync, and passes changed settings to a `Setter`.
+- `ptpgm.Setter` has `Set(ptpmsg.GrandmasterSettings)`, which must not
+  block, and `Close()`, which sets the last settings if they have not been
+  set. There is one implementation for each update protocol.
+- `ptpgm.PTP4LSetter` sets them with PTP management from the
+  `PTP4LWorker` goroutine, taking the latest settings from a one-slot
+  mailbox and retrying failed settings every 30 s.
+
+`pmc.GrandmasterSettings` is a defined type of `ptpmsg.GrandmasterSettings`.
+The `Setter` interface does not depend on `time/lib/ptp`.
 
 ## Package structure
 
@@ -89,7 +102,7 @@ implementation in `ptpgm`.
 | `time/lib/sockts` | library (Linux) | primitives for hardware-timestamped UDP sockets |
 | `time/lib/ptp` | library | `TimingMetadata`; `Instance`, the protocol core |
 | `time/internal/txts` | application | sending datagrams and reporting their TX timestamps |
-| `time/internal/ptpgm` | application | `Updater`, `PTP4LWorker` and the timing metadata sender (satpulsed's side); `InstanceWorker` and its components, which run an `Instance` |
+| `time/internal/ptpgm` | application | `Updater` and the `Setter`s `PTP4LSetter` and `ServerSetter` (satpulsed's side); `InstanceWorker` and its components, which run an `Instance` |
 | `time/phc` | domain | driver flags for the CM4/CM5 limitations |
 | `time/app/ptpcmd` | command | `satpulsetool ptp` |
 | `time/app/daemon` | command | `--ptp-server`, configuration, carrier watching and socket setup |
@@ -278,8 +291,8 @@ How this avoids the edge cases of PTP management:
 - A restarted server gets the metadata at once, since satpulsed resends it
   on connecting (#456).
 - No confirmations, retries, timeouts or one request at a time: while
-  connected a write is delivered, and reconnecting resends everything. The
-  `Updater`'s last-attempt and retry logic is not needed on this path.
+  connected a write is delivered, and reconnecting resends everything.
+  `PTP4LSetter`'s retries are not needed on this path.
 - The update satpulsed sends as it shuts down is not needed: closing the
   connection does it.
 - No symlink handling and no path shared with ptp4l.
@@ -287,13 +300,12 @@ How this avoids the edge cases of PTP management:
   error replies and no fields to override: the message carries only what
   the server takes from satpulsed.
 
-satpulsed's sending end is a second update path in `ptpgm`, next to
-`PTP4LWorker`, taking the same `UpdateRequest`s from the `Updater`. It
-confirms each request as soon as it receives it, whether or not it is
-connected, since the `Updater` holds back newer updates, and waits in
-`Close`, while a request is unconfirmed. It keeps the latest metadata,
-converted from `Props`, and sends it on connecting and whenever it
-changes. A short page documents the protocol for other implementations.
+satpulsed's sending end is `ptpgm.ServerSetter`, a second `Setter` next to
+`PTP4LSetter`. It converts the settings it is given to `TimingMetadata`,
+leaving out the UTC offset and leap flags, keeps the latest, and sends it
+on connecting and whenever it changes. The daemon uses `ServerSetter` when
+`ptp.server.socketPath` is set and `PTP4LSetter` when `ptp.ptp4l` is. A
+short page documents the protocol for other implementations.
 
 ## The protocol core: `ptp.Instance`
 
@@ -905,7 +917,7 @@ packet's source address.
   both goroutines have stopped.
 - `satpulsetool ptp`: run on each NIC and kernel the server targets, alone
   and alongside ptp4l.
-- The timing metadata sender: with a fake listener, the metadata sent on
+- `ServerSetter`: with a fake listener, the metadata sent on
   connecting and on each change, and reconnection; and by hand with
   `socat UNIX-LISTEN:<path> -`.
 - `time/lib/ptp`: `Instance` is driven with events and its output checked,
@@ -932,7 +944,8 @@ packet's source address.
 
 ## Phasing
 
-All phases build on the prerequisite, PR 577. Phases 1 to 3 take their
+All phases build on the prerequisite, PR 577; phase 3 also builds on
+PR 583. Phases 1 to 3 take their
 code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd` itself
 (PR 576): once phases 1 to 3 are merged, master is merged into `ptpd`,
 whose new commits then replace PTP management with the channel's receiving
@@ -942,8 +955,8 @@ alone.
 1. **PTP messages** (depends on 577): the additions to `time/lib/ptpmsg`.
 2. **PTP tool** (depends on 1): `time/lib/sockts`, `time/internal/txts`
    and `satpulsetool ptp`. It can ship on its own.
-3. **Timing metadata channel** (depends on 577): `ptp.TimingMetadata`,
-   satpulsed's sending end, and the page documenting the channel.
+3. **Timing metadata channel** (depends on 1 and 583): `ptp.TimingMetadata`,
+   `ServerSetter`, and the page documenting the channel.
 4. **PTP server** (depends on 1, 2 and 3): `ptp.Instance`, the
    `InstanceWorker` and its components including the receiving end of the
    channel, server mode and its configuration, the unit, packaging and
