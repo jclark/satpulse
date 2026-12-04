@@ -39,7 +39,7 @@ type rxMsg struct {
 	Port      int        `json:"port"`
 	Source    string     `json:"source"`
 	Header    *rxHeader  `json:"header,omitempty"`
-	Data      string     `json:"data,omitempty"`           // hex, if too short for a header
+	Data      *string    `json:"data,omitempty"`           // hex, if too short for a header
 	TSError   string     `json:"timestampError,omitempty"` // why the RX timestamp could not be read
 	err       error
 }
@@ -151,7 +151,8 @@ type rxPortIdentity struct {
 
 func (m *rxMsg) decode(b []byte) {
 	if len(b) < ptpmsg.HeaderLength {
-		m.Data = hex.EncodeToString(b)
+		data := hex.EncodeToString(b)
+		m.Data = &data
 		return
 	}
 	var h ptpmsg.Header
@@ -207,7 +208,7 @@ func (m rxMsg) String() string {
 			h.MessageType, h.VersionPTP, h.MinorVersionPTP, h.DomainNumber, h.MajorSdoID, h.MinorSdoID,
 			h.SourcePortIdentity.ClockIdentity, h.SourcePortIdentity.PortNumber, h.SequenceID)
 	} else {
-		fmt.Fprintf(&b, " data=%s", m.Data)
+		fmt.Fprintf(&b, " data=%s", *m.Data)
 	}
 	return b.String()
 }
