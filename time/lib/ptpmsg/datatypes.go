@@ -1,7 +1,6 @@
-package pmc
+package ptpmsg
 
-// This file  provides some data types.
-// These are defined in Section 5.3 of the standard.
+// This file provides some data types defined in the standard.
 
 import (
 	"fmt"
@@ -220,4 +219,62 @@ func AdevToOffsetScaledLogVariance(adev, tau float64) uint16 {
 	}
 
 	return uint16(offsetScaled)
+}
+
+// Same as low byte (second octet) of FlagField in the header
+type TimeFlags uint8
+
+const (
+	Leap61 TimeFlags = 1 << iota
+	Leap59
+	CurrentUTCOffsetValid
+	PTPTimescale
+	TimeTraceable
+	FrequencyTraceable
+	SynchronizationUncertain
+)
+
+type TimeSource uint8
+
+const (
+	TimeSourceAtomicClock        TimeSource = 0x10
+	TimeSourceGNSS               TimeSource = 0x20
+	TimeSourceTerrestrialRadio   TimeSource = 0x30
+	TimeSourceSerialTimeCode     TimeSource = 0x39
+	TimeSourcePTP                TimeSource = 0x40
+	TimeSourceNTP                TimeSource = 0x50
+	TimeSourceHandSet            TimeSource = 0x60
+	TimeSourceOther              TimeSource = 0x90
+	TimeSourceInternalOscillator TimeSource = 0xA0
+	TimeSourceReserved           TimeSource = 0xFF
+)
+
+// String returns the TimeSource as a hex value.
+func (s TimeSource) String() string {
+	return fmt.Sprintf("0x%02X", uint8(s))
+}
+
+// Description returns a human-readable name for the TimeSource.
+func (s TimeSource) Description() string {
+	switch s {
+	case TimeSourceAtomicClock:
+		return "atomic clock"
+	case TimeSourceGNSS:
+		return "GNSS"
+	case TimeSourceTerrestrialRadio:
+		return "terrestrial radio"
+	case TimeSourceSerialTimeCode:
+		return "serial time code"
+	case TimeSourcePTP:
+		return "PTP"
+	case TimeSourceNTP:
+		return "NTP"
+	case TimeSourceHandSet:
+		return "hand set"
+	case TimeSourceOther:
+		return "other"
+	case TimeSourceInternalOscillator:
+		return "internal oscillator"
+	}
+	return "unknown"
 }

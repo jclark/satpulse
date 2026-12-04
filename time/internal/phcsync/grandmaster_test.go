@@ -19,6 +19,7 @@ import (
 	"github.com/jclark/satpulse/time/internal/ptpgm"
 	"github.com/jclark/satpulse/time/internal/timemsg"
 	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 	"github.com/jclark/satpulse/time/phctime"
 )
 
@@ -32,14 +33,14 @@ func TestControllerGrandmasterRetry(t *testing.T) {
 		name     string
 		leap     ptime.LeapSecond
 		ref      ptime.Time
-		initial  pmc.TimeFlags
-		wantLeap pmc.TimeFlags
+		initial  ptpmsg.TimeFlags
+		wantLeap ptpmsg.TimeFlags
 		wantUTC  int16
 	}{
 		{"Unchanged", positive, positive.OffChangeTime.Add(-24 * time.Hour), 0, 0, 37},
-		{"LeapAnnouncement", positive, positive.OffChangeTime.Add(-12*time.Hour - 36*time.Second), 0, pmc.Leap61, 37},
-		{"PositiveLeap", positive, positive.OffChangeTime.Add(-36 * time.Second), pmc.Leap61, 0, 38},
-		{"NegativeLeap", negative, negative.OffChangeTime.Add(-36 * time.Second), pmc.Leap59, 0, 36},
+		{"LeapAnnouncement", positive, positive.OffChangeTime.Add(-12*time.Hour - 36*time.Second), 0, ptpmsg.Leap61, 37},
+		{"PositiveLeap", positive, positive.OffChangeTime.Add(-36 * time.Second), ptpmsg.Leap61, 0, 38},
+		{"NegativeLeap", negative, negative.OffChangeTime.Add(-36 * time.Second), ptpmsg.Leap59, 0, 36},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -165,30 +166,30 @@ func TestControllerGrandmasterClose(t *testing.T) {
 	})
 }
 
-func checkGrandmasterSettings(t *testing.T, got pmc.GrandmasterSettings, utc int16, leap pmc.TimeFlags, inSync bool) {
+func checkGrandmasterSettings(t *testing.T, got pmc.GrandmasterSettings, utc int16, leap ptpmsg.TimeFlags, inSync bool) {
 	t.Helper()
 	want := pmc.GrandmasterSettings{
-		ClockQuality: pmc.ClockQuality{
-			ClockClass:              pmc.ClockClassDegradedA,
-			ClockAccuracy:           pmc.ClockAccuracyUnknown,
-			OffsetScaledLogVariance: pmc.OffsetScaledLogVarianceUnknown,
+		ClockQuality: ptpmsg.ClockQuality{
+			ClockClass:              ptpmsg.ClockClassDegradedA,
+			ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+			OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 		},
 		UTCOffset:  utc,
-		TimeFlags:  pmc.CurrentUTCOffsetValid | pmc.PTPTimescale | leap,
-		TimeSource: pmc.TimeSourceGNSS,
+		TimeFlags:  ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | leap,
+		TimeSource: ptpmsg.TimeSourceGNSS,
 	}
 	if inSync {
 		want.ClockQuality = testGrandmasterQuality
-		want.TimeFlags |= pmc.TimeTraceable | pmc.FrequencyTraceable
+		want.TimeFlags |= ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	}
 	if got != want {
 		t.Fatalf("grandmaster settings = %+v, want %+v", got, want)
 	}
 }
 
-var testGrandmasterQuality = pmc.ClockQuality{
-	ClockClass:              pmc.ClockClassSyncPrimaryRef,
-	ClockAccuracy:           pmc.ClockAccuracyWithin100ns,
+var testGrandmasterQuality = ptpmsg.ClockQuality{
+	ClockClass:              ptpmsg.ClockClassSyncPrimaryRef,
+	ClockAccuracy:           ptpmsg.ClockAccuracyWithin100ns,
 	OffsetScaledLogVariance: 0x1234,
 }
 

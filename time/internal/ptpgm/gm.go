@@ -5,12 +5,13 @@ import (
 
 	"github.com/jclark/satpulse/gps/ptime"
 	"github.com/jclark/satpulse/time/lib/pmc"
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 const updateRetryInterval = 30 * time.Second
 
 type Config struct {
-	InSyncClockQuality pmc.ClockQuality
+	InSyncClockQuality ptpmsg.ClockQuality
 }
 
 type GrandmasterUpdateRequest struct {
@@ -24,14 +25,14 @@ type Grandmaster struct {
 	lastAttemptConfirmed bool
 	respCh               chan GrandmasterProps           // maybe nil
 	updateCh             chan<- GrandmasterUpdateRequest // never nil
-	clockQual            pmc.ClockQuality
+	clockQual            ptpmsg.ClockQuality
 	nextRetry            time.Time
 }
 
 type GrandmasterProps struct {
 	ptime.LeapSecondState
-	pmc.ClockQuality
-	TimeFlags pmc.TimeFlags
+	ptpmsg.ClockQuality
+	TimeFlags ptpmsg.TimeFlags
 }
 
 // SyncState represents the current synchronization status
@@ -168,26 +169,26 @@ func (gm *Grandmaster) handleResponse() {
 // keeping the target's leap second state.
 func (gm *Grandmaster) SetClockSync(syncState SyncState) {
 	gm.target.SetClock(gm.clockQuality(syncState))
-	gm.target.TimeFlags = pmc.CurrentUTCOffsetValid | pmc.PTPTimescale | pmcLeapFlags(gm.target.LeapTonight)
+	gm.target.TimeFlags = ptpmsg.CurrentUTCOffsetValid | ptpmsg.PTPTimescale | leapFlags(gm.target.LeapTonight)
 	if syncState == InSync {
-		gm.target.TimeFlags |= pmc.TimeTraceable | pmc.FrequencyTraceable
+		gm.target.TimeFlags |= ptpmsg.TimeTraceable | ptpmsg.FrequencyTraceable
 	}
 }
 
-var noSyncClockQuality = pmc.ClockQuality{
-	ClockClass:              pmc.ClockClassDegradedA,
-	ClockAccuracy:           pmc.ClockAccuracyUnknown,
-	OffsetScaledLogVariance: pmc.OffsetScaledLogVarianceUnknown,
+var noSyncClockQuality = ptpmsg.ClockQuality{
+	ClockClass:              ptpmsg.ClockClassDegradedA,
+	ClockAccuracy:           ptpmsg.ClockAccuracyUnknown,
+	OffsetScaledLogVariance: ptpmsg.OffsetScaledLogVarianceUnknown,
 }
 
-func (gm *Grandmaster) clockQuality(syncState SyncState) pmc.ClockQuality {
+func (gm *Grandmaster) clockQuality(syncState SyncState) ptpmsg.ClockQuality {
 	if syncState == InSync {
 		return gm.clockQual
 	}
 	return noSyncClockQuality
 }
 
-func (props *GrandmasterProps) SetClock(cq pmc.ClockQuality) {
+func (props *GrandmasterProps) SetClock(cq ptpmsg.ClockQuality) {
 	props.ClockQuality = cq
 }
 
@@ -196,16 +197,16 @@ func (props *GrandmasterProps) Settings() pmc.GrandmasterSettings {
 		ClockQuality: props.ClockQuality,
 		UTCOffset:    props.UTCOffset,
 		TimeFlags:    props.TimeFlags,
-		TimeSource:   pmc.TimeSourceGNSS,
+		TimeSource:   ptpmsg.TimeSourceGNSS,
 	}
 }
 
-func pmcLeapFlags(leapTonight ptime.LeapSecondKind) pmc.TimeFlags {
+func leapFlags(leapTonight ptime.LeapSecondKind) ptpmsg.TimeFlags {
 	switch leapTonight {
 	case ptime.LeapSecondPositive:
-		return pmc.Leap61
+		return ptpmsg.Leap61
 	case ptime.LeapSecondNegative:
-		return pmc.Leap59
+		return ptpmsg.Leap59
 	}
 	return 0
 }

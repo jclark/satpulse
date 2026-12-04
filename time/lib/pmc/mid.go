@@ -7,6 +7,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 const (
@@ -98,9 +100,9 @@ type DefaultDS struct {
 	_             uint8
 	NumberPorts   uint16
 	Priority1     uint8
-	ClockQuality  ClockQuality
+	ClockQuality  ptpmsg.ClockQuality
 	Priority2     uint8
-	ClockIdentity ClockIdentity
+	ClockIdentity ptpmsg.ClockIdentity
 	DomainNumber  uint8
 	_             uint8
 }
@@ -126,8 +128,8 @@ func (ds DefaultDS) SlaveOnly() bool {
 
 type CurrentDS struct {
 	StepsRemoved     uint16
-	OffsetFromMaster TimeInterval
-	MeanPathDelay    TimeInterval
+	OffsetFromMaster ptpmsg.TimeInterval
+	MeanPathDelay    ptpmsg.TimeInterval
 }
 
 func (CurrentDS) MgmtID() MgmtID {
@@ -135,15 +137,15 @@ func (CurrentDS) MgmtID() MgmtID {
 }
 
 type ParentDS struct {
-	ParentPortIdentity                    PortIdentity
+	ParentPortIdentity                    ptpmsg.PortIdentity
 	ParentStats                           bool
 	_                                     uint8
 	ObservedParentOffsetScaledLogVariance uint16
 	ObservedParentClockPhaseChangeRate    int32
 	GrandmasterPriority1                  uint8
-	GrandmasterClockQuality               ClockQuality
+	GrandmasterClockQuality               ptpmsg.ClockQuality
 	GrandmasterPriority2                  uint8
-	GrandmasterIdentity                   ClockIdentity
+	GrandmasterIdentity                   ptpmsg.ClockIdentity
 }
 
 func (ParentDS) MgmtID() MgmtID {
@@ -171,69 +173,13 @@ func (TimePropertiesDS) MgmtID() MgmtID {
 	return MIDTimePropertiesDataSet
 }
 
-// Same as high bits of FlagField in the header
-type TimeFlags uint8
-
-const (
-	Leap61 TimeFlags = 1 << iota
-	Leap59
-	CurrentUTCOffsetValid
-	PTPTimescale
-	TimeTraceable
-	FrequencyTraceable
-	SynchronizationUncertain
-)
-
 type GrandmasterSettingsMsg = MgmtMsgWithValue[MgmtValue[GrandmasterSettings]]
 
 type GrandmasterSettings struct {
-	ClockQuality ClockQuality
+	ClockQuality ptpmsg.ClockQuality
 	UTCOffset    int16
-	TimeFlags    TimeFlags
-	TimeSource   TimeSource
-}
-
-type TimeSource uint8
-
-const (
-	TimeSourceAtomicClock        TimeSource = 0x10
-	TimeSourceGNSS               TimeSource = 0x20
-	TimeSourceTerrestrialRadio   TimeSource = 0x30
-	TimeSourceSerialTimeCode     TimeSource = 0x39
-	TimeSourcePTP                TimeSource = 0x40
-	TimeSourceNTP                TimeSource = 0x50
-	TimeSourceHandSet            TimeSource = 0x60
-	TimeSourceOther              TimeSource = 0x90
-	TimeSourceInternalOscillator TimeSource = 0xA0
-	TimeSourceReserved           TimeSource = 0xFF
-)
-
-func (s TimeSource) String() string {
-	return fmt.Sprintf("0x%02X", uint8(s))
-}
-
-func (s TimeSource) Description() string {
-	switch s {
-	case TimeSourceAtomicClock:
-		return "atomic clock"
-	case TimeSourceGNSS:
-		return "GNSS"
-	case TimeSourceTerrestrialRadio:
-		return "terrestrial radio"
-	case TimeSourceSerialTimeCode:
-		return "serial time code"
-	case TimeSourcePTP:
-		return "PTP"
-	case TimeSourceNTP:
-		return "NTP"
-	case TimeSourceHandSet:
-		return "hand set"
-	case TimeSourceOther:
-		return "other"
-	case TimeSourceInternalOscillator:
-		return "internal oscillator"
-	}
-	return "unknown"
+	TimeFlags    ptpmsg.TimeFlags
+	TimeSource   ptpmsg.TimeSource
 }
 
 func (GrandmasterSettings) MgmtID() MgmtID {
@@ -248,7 +194,7 @@ type UTCPropertiesMsg = MgmtMsgWithValue[MgmtValue[UTCProperties]]
 
 type UTCProperties struct {
 	CurrentUTCOffset int16
-	TimeFlags        TimeFlags // Only Leap59, Leap61 and CurrentUTCOffsetValid are valid here
+	TimeFlags        ptpmsg.TimeFlags // Only Leap59, Leap61 and CurrentUTCOffsetValid are valid here
 	_                uint8
 }
 

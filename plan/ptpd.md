@@ -255,19 +255,23 @@ implement the receiving end:
 - satpulsed retries the connection every few seconds, so either process can
   start first.
 
-The socket is at `ptp.server.udsAddress`, which both processes read from
+The socket is at `ptp.server.socketPath`, which both processes read from
 the shared `satpulse.toml`, so another PTP server implementing the channel
 can listen wherever it likes. satpulsed compiles in no path: the key has
 no default and is required in server mode. The shipped `satpulse.toml`
 suggests a path in the directory that systemd creates and removes with the
 server's unit (`RuntimeDirectory=`), with access for administrators only.
-Before listening, the server removes
-whatever is at the path if it is a socket, and refuses to start if it is
-anything else.
+Before listening, the server checks what is at the path: if it is a
+socket that refuses a connection, it is stale and is removed; if another
+server accepts the connection, or the path is anything else, the server
+refuses to start. Since the PTP ports are bound with `SO_REUSEADDR`, this
+is what stops a second server with the same configuration taking the
+socket from the first.
 
-The channel runs one way, satpulsed to server, until server status
-reporting (phase 5) adds messages the other way and a `hello` with the
-protocol version.
+satpulsed's lines to the server are bare `TimingMetadata`, with no
+handshake. Server status reporting (phase 5) adds messages the other way,
+which a server is free not to send, so a server that uses the channel
+only one way stays valid.
 
 How this avoids the edge cases of PTP management:
 
@@ -278,17 +282,18 @@ How this avoids the edge cases of PTP management:
   `Updater`'s last-attempt and retry logic is not needed on this path.
 - The update satpulsed sends as it shuts down is not needed: closing the
   connection does it.
-- No stale socket or symlink handling and no shared default path with
-  ptp4l.
+- No symlink handling and no path shared with ptp4l.
 - No domain, sdoId or target clockIdentity matching, no TLV parsing, no
   error replies and no fields to override: the message carries only what
   the server takes from satpulsed.
 
 satpulsed's sending end is a second update path in `ptpgm`, next to
-`PTP4LWorker`, taking the same `UpdateRequest`s from the `Updater`: it
-converts `Props` to `TimingMetadata`, writes it, and confirms each request
-once written. A short page documents the protocol for other
-implementations.
+`PTP4LWorker`, taking the same `UpdateRequest`s from the `Updater`. It
+confirms each request as soon as it receives it, whether or not it is
+connected, since the `Updater` holds back newer updates, and waits in
+`Close`, while a request is unconfirmed. It keeps the latest metadata,
+converted from `Props`, and sends it on connecting and whenever it
+changes. A short page documents the protocol for other implementations.
 
 ## The protocol core: `ptp.Instance`
 
@@ -706,7 +711,7 @@ server settings, in `[ptp.server]`):
 | `[ptp]` | `priority1` | 128 | `defaultDS` |
 | `[ptp]` | `priority2` | 128 | `defaultDS` |
 | `[ptp]` | `clockIdentity` | from MAC | `defaultDS`; linuxptp's text format (`001122.fffe.334455`); derived from the MAC as `clockIdentityVersion` says; all zeros also means from MAC |
-| `[ptp.server]` | `udsAddress` | (required in server mode) | socket of the timing metadata channel |
+| `[ptp.server]` | `socketPath` | (required in server mode) | socket of the timing metadata channel |
 | `[ptp.server]` | `ptpMinorVersion` | hardware-dependent | `portDS`; see below |
 | `[ptp.server]` | `clockIdentityVersion` | `ptpMinorVersion` | 0: EUI-48 MAC a:b:c:d:e:f gives a:b:c:FF:FE:d:e:f (1588-2008, as linuxptp); 1: the MAC followed by 0x53 0x50, "SP" (1588-2019 7.5.2.2.2.2) |
 | `[ptp.server]` | `logSyncInterval` | 0 | `portDS` |
@@ -729,7 +734,7 @@ option. All TOML time units follow SatPulse conventions: seconds
 - `Config.Validate` checks the values of every table in both modes,
   including the `[ptp.server]` ranges. Settings that must be present are
   required only in the mode that needs them: server mode requires
-  `phc.interface` and `ptp.server.udsAddress`; normal mode requires
+  `phc.interface` and `ptp.server.socketPath`; normal mode requires
   nothing new. An explicit `txTimestampTimeout` that is not shorter than
   the Sync interval is rejected here, in both modes.
 - Server mode also rejects reserved values: sdoId and domainNumber
@@ -737,11 +742,11 @@ option. All TOML time units follow SatPulse conventions: seconds
   other than 0 with `ptpMinorVersion` 0, and the all-ones clockIdentity.
   The `[ptp]` keys are shared with ptp4l mode, which is not affected.
 - In normal mode, satpulsed sends timing metadata over the channel to a
-  non-empty `ptp.server.udsAddress`, and PTP management to
+  non-empty `ptp.server.socketPath`, and PTP management to
   `ptp.ptp4l.udsAddress`; server mode listens on the former. Nothing in
   `satpulse.toml` says whether the server runs: that is controlled by
   whether `satpulse-ptp.service` is enabled. Setting both
-  `ptp.ptp4l.udsAddress` and `ptp.server.udsAddress` is rejected during
+  `ptp.ptp4l.udsAddress` and `ptp.server.socketPath` is rejected during
   validation, as is setting server-only `[ptp]` keys (`priority1`,
   `priority2`, `clockIdentity`) when `ptp.ptp4l` is used.
 - A portable function in `time/app/daemon` turns the configuration, the
@@ -820,13 +825,15 @@ between other hosts, PTP over Ethernet or PTP over IPv6. Its sockets set
   interface can serve PTP and with what settings: its timestamping
   capabilities (`ETHTOOL_GET_TS_INFO`), the driver flags (no PTPv2.1, slow
   TX timestamps), and whether the kernel supports explicit TX timestamp
-  keys. It then sends a short burst of test Syncs, in domain 0 (which
-  some switches require) from a made-up clockIdentity with no Announce, so
-  that no PTP instance acts on them, and reports the TX timestamp latency
-  (minimum, median, maximum), any timestamps that did not arrive, and a
-  suggested `txTimestampTimeout`. It reads the interface's timestamping
-  configuration first and leaves it as it found it, so as not to disturb
-  ptp4l or the server.
+  keys, and the interface's current timestamping configuration
+  (`SIOCGHWTSTAMP`). By default it only reads: it sends nothing and changes
+  nothing. With an explicit option, it also sends a short burst of test
+  Syncs, in domain 0 (which some switches require) from a made-up
+  clockIdentity with no Announce, so that no PTP instance acts on them, and
+  reports the TX timestamp latency (minimum, median, maximum), any
+  timestamps that did not arrive, and a suggested `txTimestampTimeout`. It
+  leaves the timestamping configuration as it found it, so as not to
+  disturb ptp4l or the server.
 - **Listen mode** (`satpulsetool ptp -i eth0 --listen`): writes one JSONL
   record per PTP message received on ports 319 and 320: the time read, the
   hardware RX timestamp where there is one, the source address and port,
@@ -838,17 +845,19 @@ between other hosts, PTP over Ethernet or PTP over IPv6. Its sockets set
 
 The channel becomes two-way. The server sends a `status` message every few
 seconds and at once on a change of state: whether it is serving, carrier,
-and counts of messages sent, missed and dropped. Each side first sends a
-`hello` with the protocol version; the two are the same binary, so this
-matters only during a partial upgrade, and the server refuses a mismatch.
-The server writes status with a deadline, and closes the connection if
-satpulsed stops reading.
+and counts of messages sent, missed and dropped. There is no handshake:
+each status carries a version number, so that its content can evolve, and
+satpulsed ignores a status whose version it does not know. The server
+writes status with a deadline, and closes the connection if satpulsed
+stops reading.
 
-In satpulsed, the reader of the connection passes each `status` to a new
-`obs.Observer` method, `PTPServerStatus`, so the existing observers can use
-it: `promobs` as metrics, and a log observer for a JSONL file in
-`/var/log/satpulse`. The status's JSON is the struct the observers
-receive.
+In satpulsed, the observers are used only by `gpsevent.Dispatcher.Run`,
+which also reopens their log files on SIGHUP and releases them on exit. So
+the reader of the connection passes each `status` to `Run` over a Go
+channel, and `Run` calls a new `obs.Observer` method, `PTPServerStatus`,
+so the existing observers can use it: `promobs` as metrics, and a log
+observer for a JSONL file in `/var/log/satpulse`. The status's JSON is the
+struct the observers receive.
 
 Later, the dashboard shows the status through `sseobs`, and the server
 reports the clients it sees, which needs the receiver to keep each
@@ -865,6 +874,11 @@ packet's source address.
   matching `configs/satpulse@.service`, and
   `Documentation=man:satpulsed(8)`. `Makefile` `install`/`uninstall` and
   deb/rpm packaging install it.
+  Open: whether the unit runs the server as an unprivileged user
+  (`DynamicUser=` or a dedicated user, with `AmbientCapabilities=`), for
+  isolation beyond the capability set. It does not change the code, but
+  that user must be able to read `satpulse.toml`, which may hold
+  credentials, and satpulsed must be able to connect to the socket.
 - Update `configs/satpulse.toml`, `configs/config-schema.json`, and
   `docs/man/satpulse.toml.5.md` for the new `[ptp]` and `[ptp.server]`
   keys; document `--ptp-server` and server mode in
@@ -934,9 +948,8 @@ alone.
    `InstanceWorker` and its components including the receiving end of the
    channel, server mode and its configuration, the unit, packaging and
    docs.
-5. **Server status reporting** (depends on 4): the two-way channel,
-   `hello`, `status`, and the observer method, with metrics and the JSONL
-   log.
+5. **Server status reporting** (depends on 4): `status` from the server,
+   and the observer method, with metrics and the JSONL log.
 6. **Dashboard** (depends on 5): the server's status in satpulsed's web UI.
 7. **Clients** (depends on 5): the clients the server sees, in the status
    and the dashboard.

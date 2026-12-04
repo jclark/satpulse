@@ -1,4 +1,4 @@
-package pmc
+package ptpmsg
 
 import (
 	"math"
