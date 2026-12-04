@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jclark/satpulse/time/lib/ptp"
-	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 // ListenMetadata listens for the GNSS end's timing metadata connection on
@@ -107,7 +106,13 @@ func runMetadataServer(ctx context.Context, ln net.Listener, events chan<- metad
 
 // serveMetadataConn delivers each line of timing metadata read from conn to
 // events, until conn closes, a line is invalid or ctx is canceled, and then
-// delivers the loss of the connection. It closes conn.
+// delivers the loss of the connection if any metadata came on it. It closes
+// conn.
+//
+// A connection on which no metadata came was not a source of it. Since
+// connections are served one at a time, the loss of the previous source has
+// already been delivered, so its close changes nothing. Such connections
+// include ListenMetadata's check from another PTP end.
 func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadataEvent, lg *slog.Logger) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -115,6 +120,7 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 	lg.Info("accepted a timing metadata connection")
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, maxMetadataLine), maxMetadataLine)
+	source := false
 	for sc.Scan() {
 		md, err := parseTimingMetadata(sc.Bytes())
 		if err != nil {
@@ -126,6 +132,7 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 		case <-ctx.Done():
 			return
 		}
+		source = true
 	}
 	if err := sc.Err(); err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
 		lg.Warn("closing the timing metadata connection", "err", err)
@@ -134,46 +141,52 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 		return
 	}
 	lg.Info("the timing metadata connection has closed")
+	if !source {
+		return
+	}
 	select {
 	case events <- metadataEvent{}:
 	case <-ctx.Done():
 	}
 }
 
-// metadataLine is a line of timing metadata, with a pointer for each member
-// so that a missing one can be detected.
-type metadataLine struct {
-	ClockQuality *struct {
-		ClockClass              *uint8  `json:"clockClass"`
-		ClockAccuracy           *uint8  `json:"clockAccuracy"`
-		OffsetScaledLogVariance *uint16 `json:"offsetScaledLogVariance"`
-	} `json:"clockQuality"`
-	TimeTraceable      *bool  `json:"timeTraceable"`
-	FrequencyTraceable *bool  `json:"frequencyTraceable"`
-	TimeSource         *uint8 `json:"timeSource"`
-}
-
 // parseTimingMetadata parses a line of timing metadata. It ignores members
 // it does not know, and returns an error if the line is not a JSON object
-// with each member it knows, of the right type.
+// with each member it knows, of the right type. Member names must match
+// exactly: decoding into a struct would match them in any case.
 func parseTimingMetadata(b []byte) (ptp.TimingMetadata, error) {
-	var l metadataLine
-	if err := json.Unmarshal(b, &l); err != nil {
+	var md ptp.TimingMetadata
+	var obj, cq map[string]json.RawMessage
+	if err := json.Unmarshal(b, &obj); err != nil {
 		return ptp.TimingMetadata{}, err
 	}
-	cq := l.ClockQuality
-	if cq == nil || cq.ClockClass == nil || cq.ClockAccuracy == nil || cq.OffsetScaledLogVariance == nil ||
-		l.TimeTraceable == nil || l.FrequencyTraceable == nil || l.TimeSource == nil {
-		return ptp.TimingMetadata{}, errors.New("missing member")
+	err := member(obj, "clockQuality", &cq)
+	if err == nil {
+		q := &md.ClockQuality
+		err = errors.Join(
+			member(cq, "clockClass", &q.ClockClass),
+			member(cq, "clockAccuracy", &q.ClockAccuracy),
+			member(cq, "offsetScaledLogVariance", &q.OffsetScaledLogVariance))
 	}
-	return ptp.TimingMetadata{
-		ClockQuality: ptpmsg.ClockQuality{
-			ClockClass:              *cq.ClockClass,
-			ClockAccuracy:           ptpmsg.ClockAccuracy(*cq.ClockAccuracy),
-			OffsetScaledLogVariance: *cq.OffsetScaledLogVariance,
-		},
-		TimeTraceable:      *l.TimeTraceable,
-		FrequencyTraceable: *l.FrequencyTraceable,
-		TimeSource:         ptpmsg.TimeSource(*l.TimeSource),
-	}, nil
+	err = errors.Join(err,
+		member(obj, "timeTraceable", &md.TimeTraceable),
+		member(obj, "frequencyTraceable", &md.FrequencyTraceable),
+		member(obj, "timeSource", &md.TimeSource))
+	if err != nil {
+		return ptp.TimingMetadata{}, err
+	}
+	return md, nil
+}
+
+// member decodes the member of obj called name into v. A null value counts
+// as missing, since decoding it into v would leave v unchanged.
+func member(obj map[string]json.RawMessage, name string, v any) error {
+	raw, ok := obj[name]
+	if !ok || string(raw) == "null" {
+		return fmt.Errorf("missing member %s", name)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("member %s: %w", name, err)
+	}
+	return nil
 }
