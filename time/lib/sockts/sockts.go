@@ -220,7 +220,7 @@ var timestampingFlagNames = []struct {
 // TimestampingFlagNames returns the names of the SOF_TIMESTAMPING_* flags
 // set in flags, without their prefix, followed by any other bits in hex.
 func TimestampingFlagNames(flags uint32) []string {
-	var names []string
+	names := []string{}
 	for _, f := range timestampingFlagNames {
 		if flags&f.flag != 0 {
 			names = append(names, f.name)
