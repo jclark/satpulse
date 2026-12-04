@@ -55,6 +55,10 @@ var (
 	// ErrReopened is the Err of an Event for a datagram still awaiting its
 	// TX timestamp when the connection was reopened.
 	ErrReopened = errors.New("connection reopened before TX timestamp arrived")
+
+	// ErrNoConn is the Err of an Event for a datagram that was not sent
+	// because there was no connection and it could not be reopened.
+	ErrNoConn = errors.New("no connection to send on")
 )
 
 // Sender sends datagrams on a Conn and reports their TX timestamps.
@@ -170,7 +174,7 @@ func (o *owner) send(ctx context.Context, req sendRequest) {
 	if o.conn == nil {
 		o.reopenConn(ctx)
 		if o.conn == nil {
-			o.events = append(o.events, Event{ID: req.id, Err: errors.New("no connection to send on"), NotSent: true})
+			o.events = append(o.events, Event{ID: req.id, Err: ErrNoConn, NotSent: true})
 			return
 		}
 	}
