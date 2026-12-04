@@ -274,7 +274,7 @@ func TestSenderCounterKeys(t *testing.T) {
 				{
 					name:   "send with no connection",
 					step:   func() { send(t, s, 17) },
-					expect: []Event{{ID: 17, Err: errors.New("no connection to send on"), NotSent: true}},
+					expect: []Event{{ID: 17, Err: ErrNoConn, NotSent: true}},
 				},
 			}
 		})
