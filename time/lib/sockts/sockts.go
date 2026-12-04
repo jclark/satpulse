@@ -99,10 +99,13 @@ type RxConn struct {
 	oob  []byte
 }
 
-// ListenRx binds a UDP IPv4 socket to port on ifname, joins the multicast
-// group on that interface, and enables SO_TIMESTAMPING_NEW hardware RX
-// timestamping. The socket sets SO_REUSEADDR, so that other programs can
-// bind the same port.
+// ListenRx binds a UDP IPv4 socket to the multicast group and port on
+// ifname, joins the group on that interface, and enables SO_TIMESTAMPING_NEW
+// hardware RX timestamping. The socket receives only datagrams sent to the
+// group. It sets SO_REUSEADDR, so that other programs can bind the same port:
+// each gets a copy of a multicast datagram, but a unicast datagram goes to
+// only one socket bound to the port, so binding the group rather than the
+// wildcard address leaves unicast to the others.
 func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 	if !group.Is4() || !group.IsMulticast() {
 		panic(fmt.Sprintf("sockts.ListenRx: %v is not an IPv4 multicast address", group))
@@ -122,7 +125,7 @@ func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 			return cfgErr
 		},
 	}
-	pc, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf("0.0.0.0:%d", port))
+	pc, err := lc.ListenPacket(context.Background(), "udp4", netip.AddrPortFrom(group, uint16(port)).String())
 	if err != nil {
 		return nil, fmt.Errorf("sockts.ListenRx(%s, %v:%d): %w", ifname, group, port, err)
 	}
