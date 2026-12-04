@@ -934,7 +934,7 @@ packet's source address.
 
 All phases build on the prerequisite, PR 577. Phases 1, 2a and 3 take
 their code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd`
-itself (PR 576): once phases 1 to 3 are merged, master is merged into
+itself (PR 576): once phases 1, 2a and 3 are merged, master is merged into
 `ptpd`, whose new commits then replace PTP management with the channel's
 receiving end, so that its diff against master is phase 4 alone.
 
@@ -947,7 +947,7 @@ receiving end, so that its diff against master is phase 4 alone.
       own.
 3. **Timing metadata channel** (depends on 577): `ptp.TimingMetadata`,
    satpulsed's sending end, and the page documenting the channel.
-4. **PTP server** (depends on 1, 2 and 3): `ptp.Instance`, the
+4. **PTP server** (depends on 2a and 3): `ptp.Instance`, the
    `InstanceWorker` and its components including the receiving end of the
    channel, server mode and its configuration, the unit, packaging and
    docs.
