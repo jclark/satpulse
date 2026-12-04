@@ -30,7 +30,8 @@ type instanceWorker struct {
 	txTimestampTimeout time.Duration
 	lg                 *slog.Logger
 	sess               *netSession // nil while the network is down
-	syncErrLog         logRateLimiter
+	syncNotSentLog     logRateLimiter
+	syncNoTSLog        logRateLimiter
 	syncDropLog        logRateLimiter
 	genDropLog         logRateLimiter
 }
@@ -79,10 +80,10 @@ func InstanceWorker(ctx context.Context, inst *ptp.Instance, md net.Listener, ne
 			// The general queue may have room for event messages again.
 		case ev := <-syncEvents:
 			if ev.NotSent {
-				w.syncErrLog.warn(lg, "could not send Sync", ev.Err)
+				w.syncNotSentLog.warn(lg, "could not send Sync", ev.Err)
 				inst.SyncNotSent(ev.ID)
 			} else if ev.Err != nil {
-				w.syncErrLog.warn(lg, "no TX timestamp for Sync; skipping Follow_Up", ev.Err)
+				w.syncNoTSLog.warn(lg, "no TX timestamp for Sync; skipping Follow_Up", ev.Err)
 				inst.SyncFailed(ev.ID)
 			} else {
 				w.dispatch(inst.SyncTimestamp(ev.ID, ev.TS))
