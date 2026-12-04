@@ -183,7 +183,7 @@ func (w *IfWaiter) ifindexOK(ifindex int) bool {
 	}
 	ifname, err := IfName(ifindex)
 	if err != nil {
-		w.setError(err)
+		w.setErrorLocked(err)
 		return false
 	}
 	if ifname != w.ifname {
