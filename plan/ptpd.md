@@ -618,14 +618,15 @@ HWTSTAMP_TX_ON. It needs CAP_NET_ADMIN.
 Sockets bound to ports 319 and 320 set `SO_REUSEADDR`, as ptp4l's do, so
 that several programs can share them: ptp4l and `satpulsetool ptp`, or
 two servers in different domains. Running two grandmasters in the same
-domain is then the user's mistake, as it is with ptp4l. Linux should
-deliver a multicast datagram to every socket sharing the port, but a
-unicast one to only one of them; to be checked with `satpulsetool ptp`
-alongside ptp4l.
+domain is then the user's mistake, as it is with ptp4l. Linux delivers a
+multicast datagram to every socket sharing the port, but a unicast one to
+only one of them, the one bound last, as a loopback test on Linux 6.18
+showed. So the receive sockets bind the multicast group rather than the
+wildcard address, which leaves unicast to the other programs.
 
 Three sockets:
 
-1. **Event receive socket**, bound to port 319 with `SO_REUSEADDR` and
+1. **Event receive socket**, bound to 224.0.1.129:319 with `SO_REUSEADDR` and
    `SO_BINDTODEVICE`, `IP_MULTICAST_ALL` off, joined to 224.0.1.129 on the
    interface, with `SO_TIMESTAMPING_NEW` (RX hardware, raw hardware). It is
    a `net.UDPConn` created through `net.ListenConfig.Control`; `ReadMsgUDP`

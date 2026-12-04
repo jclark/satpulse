@@ -21,6 +21,10 @@ var (
 	// ErrNoTimestamp is returned when a packet or error-queue entry arrived
 	// without a raw hardware timestamp.
 	ErrNoTimestamp = errors.New("missing raw hardware timestamp")
+
+	// ErrBadTimestamp is wrapped by the error returned when a packet
+	// arrived with a timestamp control message that cannot be parsed.
+	ErrBadTimestamp = errors.New("bad hardware timestamp")
 )
 
 // RxFilter is a Linux HWTSTAMP_FILTER_* value for SIOCSHWTSTAMP.
@@ -251,10 +255,13 @@ type RxConn struct {
 	oob  []byte
 }
 
-// ListenRx binds a UDP IPv4 socket to port on ifname, joins the multicast
-// group on that interface, and enables SO_TIMESTAMPING_NEW hardware RX
-// timestamping. The socket sets SO_REUSEADDR, so that other programs can
-// bind the same port.
+// ListenRx binds a UDP IPv4 socket to the multicast group and port on
+// ifname, joins the group on that interface, and enables SO_TIMESTAMPING_NEW
+// hardware RX timestamping. The socket receives only datagrams sent to the
+// group. It sets SO_REUSEADDR, so that other programs can bind the same port:
+// each gets a copy of a multicast datagram, but a unicast datagram goes to
+// only one socket bound to the port, so binding the group rather than the
+// wildcard address leaves unicast to the others.
 func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 	if !group.Is4() || !group.IsMulticast() {
 		panic(fmt.Sprintf("sockts.ListenRx: %v is not an IPv4 multicast address", group))
@@ -274,7 +281,7 @@ func ListenRx(ifname string, group netip.Addr, port int) (*RxConn, error) {
 			return cfgErr
 		},
 	}
-	pc, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf("0.0.0.0:%d", port))
+	pc, err := lc.ListenPacket(context.Background(), "udp4", netip.AddrPortFrom(group, uint16(port)).String())
 	if err != nil {
 		return nil, fmt.Errorf("sockts.ListenRx(%s, %v:%d): %w", ifname, group, port, err)
 	}
@@ -310,6 +317,8 @@ func configureRxSocket(fd int, ifname string, ifindex int, group [4]byte) error 
 
 // Read receives one datagram and its raw hardware RX timestamp.
 // If the packet arrived without a raw hardware timestamp, ErrNoTimestamp is returned.
+// If its timestamp cannot be parsed, an error wrapping ErrBadTimestamp is
+// returned. With either, n and from describe the datagram received.
 func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err error) {
 	var oobn int
 	n, oobn, _, from, err = c.conn.ReadMsgUDPAddrPort(b, c.oob)
@@ -318,7 +327,7 @@ func (c *RxConn) Read(b []byte) (n int, ts ptime.Time, from netip.AddrPort, err 
 	}
 	ts, ok, err := parseRxTimestamp(c.oob[:oobn])
 	if err != nil {
-		return n, 0, from, err
+		return n, 0, from, fmt.Errorf("%w: %w", ErrBadTimestamp, err)
 	}
 	if !ok {
 		return n, 0, from, ErrNoTimestamp
