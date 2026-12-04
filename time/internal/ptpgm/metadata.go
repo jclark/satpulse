@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jclark/satpulse/time/lib/ptp"
-	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
 
 // ListenMetadata listens for the GNSS end's timing metadata connection on
@@ -140,40 +139,43 @@ func serveMetadataConn(ctx context.Context, conn net.Conn, events chan<- metadat
 	}
 }
 
-// metadataLine is a line of timing metadata, with a pointer for each member
-// so that a missing one can be detected.
-type metadataLine struct {
-	ClockQuality *struct {
-		ClockClass              *uint8  `json:"clockClass"`
-		ClockAccuracy           *uint8  `json:"clockAccuracy"`
-		OffsetScaledLogVariance *uint16 `json:"offsetScaledLogVariance"`
-	} `json:"clockQuality"`
-	TimeTraceable      *bool  `json:"timeTraceable"`
-	FrequencyTraceable *bool  `json:"frequencyTraceable"`
-	TimeSource         *uint8 `json:"timeSource"`
-}
-
 // parseTimingMetadata parses a line of timing metadata. It ignores members
 // it does not know, and returns an error if the line is not a JSON object
-// with each member it knows, of the right type.
+// with each member it knows, of the right type. Member names must match
+// exactly: decoding into a struct would match them in any case.
 func parseTimingMetadata(b []byte) (ptp.TimingMetadata, error) {
-	var l metadataLine
-	if err := json.Unmarshal(b, &l); err != nil {
+	var md ptp.TimingMetadata
+	var obj, cq map[string]json.RawMessage
+	if err := json.Unmarshal(b, &obj); err != nil {
 		return ptp.TimingMetadata{}, err
 	}
-	cq := l.ClockQuality
-	if cq == nil || cq.ClockClass == nil || cq.ClockAccuracy == nil || cq.OffsetScaledLogVariance == nil ||
-		l.TimeTraceable == nil || l.FrequencyTraceable == nil || l.TimeSource == nil {
-		return ptp.TimingMetadata{}, errors.New("missing member")
+	err := member(obj, "clockQuality", &cq)
+	if err == nil {
+		q := &md.ClockQuality
+		err = errors.Join(
+			member(cq, "clockClass", &q.ClockClass),
+			member(cq, "clockAccuracy", &q.ClockAccuracy),
+			member(cq, "offsetScaledLogVariance", &q.OffsetScaledLogVariance))
 	}
-	return ptp.TimingMetadata{
-		ClockQuality: ptpmsg.ClockQuality{
-			ClockClass:              *cq.ClockClass,
-			ClockAccuracy:           ptpmsg.ClockAccuracy(*cq.ClockAccuracy),
-			OffsetScaledLogVariance: *cq.OffsetScaledLogVariance,
-		},
-		TimeTraceable:      *l.TimeTraceable,
-		FrequencyTraceable: *l.FrequencyTraceable,
-		TimeSource:         ptpmsg.TimeSource(*l.TimeSource),
-	}, nil
+	err = errors.Join(err,
+		member(obj, "timeTraceable", &md.TimeTraceable),
+		member(obj, "frequencyTraceable", &md.FrequencyTraceable),
+		member(obj, "timeSource", &md.TimeSource))
+	if err != nil {
+		return ptp.TimingMetadata{}, err
+	}
+	return md, nil
+}
+
+// member decodes the member of obj called name into v. A null value counts
+// as missing, since decoding it into v would leave v unchanged.
+func member(obj map[string]json.RawMessage, name string, v any) error {
+	raw, ok := obj[name]
+	if !ok || string(raw) == "null" {
+		return fmt.Errorf("missing member %s", name)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("member %s: %w", name, err)
+	}
+	return nil
 }

@@ -38,6 +38,8 @@ func TestParseTimingMetadata(t *testing.T) {
 		{name: "missing nested member", line: strings.Replace(testMetadataLine, `"clockClass":6,`, "", 1), expectErr: true},
 		{name: "out of range", line: strings.Replace(testMetadataLine, `"clockClass":6`, `"clockClass":256`, 1), expectErr: true},
 		{name: "wrong type", line: strings.Replace(testMetadataLine, `"timeTraceable":true`, `"timeTraceable":1`, 1), expectErr: true},
+		{name: "name in another case", line: strings.Replace(testMetadataLine, `"timeSource"`, `"TimeSource"`, 1), expectErr: true},
+		{name: "null member", line: strings.Replace(testMetadataLine, `"timeSource":32`, `"timeSource":null`, 1), expectErr: true},
 		{name: "null", line: "null", expectErr: true},
 		{name: "not an object", line: "[]", expectErr: true},
 	}
