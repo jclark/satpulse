@@ -127,7 +127,8 @@ type Output struct {
 	// must be sent before the next Sync.
 	FollowUp []byte
 	// Announce, if non-nil, is an Announce to send on the general port. If
-	// it cannot be sent, the caller must say so with AnnounceNotSent.
+	// the caller drops it without trying to send it, it must say so with
+	// AnnounceNotSent; an attempt that fails leaves a gap in the sequenceIds.
 	Announce    []byte
 	AnnounceSeq uint16   // the sequenceId of Announce
 	General     [][]byte // other messages to send on the general port
