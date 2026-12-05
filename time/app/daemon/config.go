@@ -344,7 +344,7 @@ func (cfg *ServerConfig) validate() error {
 		if math.IsNaN(*t) || math.IsInf(*t, 0) || *t <= 0 {
 			return fmt.Errorf("ptp.server.txTimestampTimeout must be positive, got %v", *t)
 		}
-		if err := cfg.checkTxTimestampTimeout(secondsToDuration(*t)); err != nil {
+		if _, err := cfg.txTimestampTimeout(*t); err != nil {
 			return err
 		}
 	}
@@ -360,18 +360,20 @@ func (cfg *ServerConfig) validate() error {
 	return nil
 }
 
-// checkTxTimestampTimeout checks that d, explicit or defaulted, is positive
-// and shorter than the Sync interval.
-func (cfg *ServerConfig) checkTxTimestampTimeout(d time.Duration) error {
+// txTimestampTimeout converts s seconds, explicit or defaulted, to a
+// Duration, checking that it is positive and shorter than the Sync
+// interval. It converts only once s is known to be shorter, since a huge s
+// would overflow a Duration.
+func (cfg *ServerConfig) txTimestampTimeout(s float64) (time.Duration, error) {
 	syncInterval := ptp.LogIntervalDuration(cfg.LogSyncInterval)
-	if d <= 0 || d >= syncInterval {
-		return fmt.Errorf("ptp.server.txTimestampTimeout (%v) must be positive and shorter than the sync interval (%v)", d, syncInterval)
+	var d time.Duration
+	if s < syncInterval.Seconds() {
+		d = time.Duration(math.Round(s * float64(time.Second)))
 	}
-	return nil
-}
-
-func secondsToDuration(s float64) time.Duration {
-	return time.Duration(math.Round(s * float64(time.Second)))
+	if d <= 0 || d >= syncInterval {
+		return 0, fmt.Errorf("ptp.server.txTimestampTimeout (%v s) must be positive and shorter than the sync interval (%v)", s, syncInterval)
+	}
+	return d, nil
 }
 
 // wiring is the pulse wiring the table describes.
@@ -646,10 +648,11 @@ func (cfg *Config) ptpServerSettings(driverFlags phc.DriverFlags, mac []byte) (*
 	} else if driverFlags&phc.DriverSlowTxTS != 0 {
 		txTimeout, reason = defaultSlowTxTimestampTimeout, "hardware has slow TX timestamps"
 	}
-	res.TxTimestampTimeout, res.TxTimestampTimeoutReason = secondsToDuration(txTimeout), reason
-	if err := srv.checkTxTimestampTimeout(res.TxTimestampTimeout); err != nil {
+	d, err := srv.txTimestampTimeout(txTimeout)
+	if err != nil {
 		return nil, &configError{err: err}
 	}
+	res.TxTimestampTimeout, res.TxTimestampTimeoutReason = d, reason
 	return res, nil
 }
 

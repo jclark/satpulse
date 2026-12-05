@@ -572,6 +572,7 @@ func TestPTPServerConfigValidate(t *testing.T) {
 		{name: "neither", toml: "[ptp]\ndomainNumber = 1\n"},
 		{name: "priority1 with ptp4l", toml: "[ptp]\nptp4l.udsAddress = \"/var/run/ptp4l\"\npriority1 = 64\n", expectErr: true},
 		{name: "txTimestampTimeout not shorter than sync interval", toml: "[ptp.server]\nsocketPath = \"/run/satpulse-ptp/metadata.sock\"\nlogSyncInterval = -2\ntxTimestampTimeout = 0.25\n", expectErr: true},
+		{name: "txTimestampTimeout too large for a Duration", toml: "[ptp.server]\nsocketPath = \"/run/satpulse-ptp/metadata.sock\"\ntxTimestampTimeout = 1e300\n", expectErr: true},
 		{name: "server values checked without socketPath", toml: "[ptp.server]\nptpMinorVersion = 2\n", expectErr: true},
 	}
 	for _, tc := range tests {
