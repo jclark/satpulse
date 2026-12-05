@@ -350,11 +350,12 @@ func NewInstance(cfg Config) *Instance
 
 // Output is what the caller must send after an event.
 type Output struct {
-	Sync     []byte   // if non-nil, send on the event port and report what happened to it
-	SyncSeq  uint16   // sequenceId of Sync
-	FollowUp []byte   // send on the general port, before the next Sync
-	Announce []byte   // send on the general port, or report AnnounceNotSent
-	General  [][]byte // other messages to send on the general port
+	Sync        []byte   // if non-nil, send on the event port and report what happened to it
+	SyncSeq     uint16   // sequenceId of Sync
+	FollowUp    []byte   // send on the general port, before the next Sync
+	Announce    []byte   // send on the general port, or report AnnounceNotSent
+	AnnounceSeq uint16   // sequenceId of Announce
+	General     [][]byte // other messages to send on the general port
 }
 
 func (inst *Instance) NetworkUp(now time.Time) Output
@@ -363,7 +364,7 @@ func (inst *Instance) Tick(now time.Time) Output
 func (inst *Instance) SyncTimestamp(seq uint16, ts ptime.Time) Output
 func (inst *Instance) SyncFailed(seq uint16)
 func (inst *Instance) SyncNotSent(seq uint16)
-func (inst *Instance) AnnounceNotSent()
+func (inst *Instance) AnnounceNotSent(seq uint16)
 func (inst *Instance) EventMessage(b []byte, rxTS ptime.Time) Output
 func (inst *Instance) SetTimingMetadata(md TimingMetadata) (changed bool)
 func (inst *Instance) SourceLost()
