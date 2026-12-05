@@ -148,3 +148,35 @@ func TestRxFilterAcceptable(t *testing.T) {
 		}
 	}
 }
+
+func TestTSInfoNames(t *testing.T) {
+	info := TSInfo{
+		Timestamping: unix.SOF_TIMESTAMPING_TX_HARDWARE | unix.SOF_TIMESTAMPING_RAW_HARDWARE | 0x40000,
+		TxTypes:      1<<unix.HWTSTAMP_TX_OFF | 1<<unix.HWTSTAMP_TX_ON,
+		RxFilters:    1<<unix.HWTSTAMP_FILTER_NONE | 1<<unix.HWTSTAMP_FILTER_PTP_V2_L4_EVENT | 1<<20,
+	}
+	type names struct {
+		Timestamping, TxTypes, RxFilters []string
+	}
+	got := names{
+		Timestamping: TimestampingFlagNames(info.Timestamping),
+		TxTypes:      stringsOf(info.SupportedTxTypes()),
+		RxFilters:    stringsOf(info.SupportedRxFilters()),
+	}
+	expect := names{
+		Timestamping: []string{"TX_HARDWARE", "RAW_HARDWARE", "0x40000"},
+		TxTypes:      []string{"OFF", "ON"},
+		RxFilters:    []string{"NONE", "PTP_V2_L4_EVENT", "20"},
+	}
+	if !reflect.DeepEqual(got, expect) {
+		t.Errorf("got  %+v\nwant %+v", got, expect)
+	}
+}
+
+func stringsOf[T interface{ String() string }](vs []T) []string {
+	var s []string
+	for _, v := range vs {
+		s = append(s, v.String())
+	}
+	return s
+}

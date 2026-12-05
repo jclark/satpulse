@@ -210,6 +210,8 @@ These packages provide daemon orchestration and CLI. They are in the command lay
 
 `time/app/serialcmd` implements the `serial` subcommand of satpulsetool, including serial PPS edge monitoring through `gps/app/serialpps`.
 
+`time/app/ptpcmd` implements the `ptp` subcommand of satpulsetool, which checks packet hardware timestamping on a network interface using `time/lib/sockts` and `time/internal/txts`.
+
 ### time/internal/
 
 These packages are the main building blocks for satpulsed; they are in the application layer and are not importable outside `time/`.

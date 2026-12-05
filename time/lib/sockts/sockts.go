@@ -98,6 +98,158 @@ func rxFilterAcceptable(requested, actual RxFilter) bool {
 	return false
 }
 
+// TxType is a Linux HWTSTAMP_TX_* value for SIOCSHWTSTAMP.
+type TxType int32
+
+// ReadHW returns the hardware timestamping configuration of ifname via
+// SIOCGHWTSTAMP, without changing it.
+func ReadHW(ifname string) (TxType, RxFilter, error) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return 0, 0, fmt.Errorf("sockts.ReadHW: socket: %w", err)
+	}
+	defer unix.Close(fd)
+	cfg, err := unix.IoctlGetHwTstamp(fd, ifname)
+	if err != nil {
+		return 0, 0, fmt.Errorf("SIOCGHWTSTAMP %s: %w", ifname, err)
+	}
+	return TxType(cfg.Tx_type), RxFilter(cfg.Rx_filter), nil
+}
+
+// TSInfo is the timestamping capabilities of a network interface, as
+// ETHTOOL_GET_TS_INFO reports them.
+type TSInfo struct {
+	Timestamping uint32 // SOF_TIMESTAMPING_* flags
+	PHCIndex     int    // -1 if the interface has no PHC
+	TxTypes      uint32 // bit n is set if TxType n is supported
+	RxFilters    uint32 // bit n is set if RxFilter n is supported
+}
+
+// ReadTSInfo returns the timestamping capabilities of ifname.
+func ReadTSInfo(ifname string) (TSInfo, error) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return TSInfo{}, fmt.Errorf("sockts.ReadTSInfo: socket: %w", err)
+	}
+	defer unix.Close(fd)
+	info, err := unix.IoctlGetEthtoolTsInfo(fd, ifname)
+	if err != nil {
+		return TSInfo{}, fmt.Errorf("ETHTOOL_GET_TS_INFO %s: %w", ifname, err)
+	}
+	return TSInfo{
+		Timestamping: info.So_timestamping,
+		PHCIndex:     int(info.Phc_index),
+		TxTypes:      info.Tx_types,
+		RxFilters:    info.Rx_filters,
+	}, nil
+}
+
+// SupportedTxTypes returns the TxTypes whose bits are set in info.TxTypes.
+func (info TSInfo) SupportedTxTypes() []TxType {
+	var types []TxType
+	for i := range 32 {
+		if info.TxTypes&(1<<i) != 0 {
+			types = append(types, TxType(i))
+		}
+	}
+	return types
+}
+
+// SupportedRxFilters returns the RxFilters whose bits are set in
+// info.RxFilters.
+func (info TSInfo) SupportedRxFilters() []RxFilter {
+	var filters []RxFilter
+	for i := range 32 {
+		if info.RxFilters&(1<<i) != 0 {
+			filters = append(filters, RxFilter(i))
+		}
+	}
+	return filters
+}
+
+var txTypeNames = map[TxType]string{
+	unix.HWTSTAMP_TX_OFF:          "OFF",
+	unix.HWTSTAMP_TX_ON:           "ON",
+	unix.HWTSTAMP_TX_ONESTEP_SYNC: "ONESTEP_SYNC",
+	unix.HWTSTAMP_TX_ONESTEP_P2P:  "ONESTEP_P2P",
+}
+
+// String returns the name of t without its HWTSTAMP_TX_ prefix, or its
+// number if it has no name.
+func (t TxType) String() string {
+	if s, ok := txTypeNames[t]; ok {
+		return s
+	}
+	return fmt.Sprintf("%d", int32(t))
+}
+
+var rxFilterNames = map[RxFilter]string{
+	unix.HWTSTAMP_FILTER_NONE:                "NONE",
+	unix.HWTSTAMP_FILTER_ALL:                 "ALL",
+	unix.HWTSTAMP_FILTER_SOME:                "SOME",
+	unix.HWTSTAMP_FILTER_PTP_V1_L4_EVENT:     "PTP_V1_L4_EVENT",
+	unix.HWTSTAMP_FILTER_PTP_V1_L4_SYNC:      "PTP_V1_L4_SYNC",
+	unix.HWTSTAMP_FILTER_PTP_V1_L4_DELAY_REQ: "PTP_V1_L4_DELAY_REQ",
+	unix.HWTSTAMP_FILTER_PTP_V2_L4_EVENT:     "PTP_V2_L4_EVENT",
+	unix.HWTSTAMP_FILTER_PTP_V2_L4_SYNC:      "PTP_V2_L4_SYNC",
+	unix.HWTSTAMP_FILTER_PTP_V2_L4_DELAY_REQ: "PTP_V2_L4_DELAY_REQ",
+	unix.HWTSTAMP_FILTER_PTP_V2_L2_EVENT:     "PTP_V2_L2_EVENT",
+	unix.HWTSTAMP_FILTER_PTP_V2_L2_SYNC:      "PTP_V2_L2_SYNC",
+	unix.HWTSTAMP_FILTER_PTP_V2_L2_DELAY_REQ: "PTP_V2_L2_DELAY_REQ",
+	unix.HWTSTAMP_FILTER_PTP_V2_EVENT:        "PTP_V2_EVENT",
+	unix.HWTSTAMP_FILTER_PTP_V2_SYNC:         "PTP_V2_SYNC",
+	unix.HWTSTAMP_FILTER_PTP_V2_DELAY_REQ:    "PTP_V2_DELAY_REQ",
+	unix.HWTSTAMP_FILTER_NTP_ALL:             "NTP_ALL",
+}
+
+// String returns the name of f without its HWTSTAMP_FILTER_ prefix, or its
+// number if it has no name.
+func (f RxFilter) String() string {
+	if s, ok := rxFilterNames[f]; ok {
+		return s
+	}
+	return fmt.Sprintf("%d", int32(f))
+}
+
+var timestampingFlagNames = []struct {
+	flag uint32
+	name string
+}{
+	{unix.SOF_TIMESTAMPING_TX_HARDWARE, "TX_HARDWARE"},
+	{unix.SOF_TIMESTAMPING_TX_SOFTWARE, "TX_SOFTWARE"},
+	{unix.SOF_TIMESTAMPING_RX_HARDWARE, "RX_HARDWARE"},
+	{unix.SOF_TIMESTAMPING_RX_SOFTWARE, "RX_SOFTWARE"},
+	{unix.SOF_TIMESTAMPING_SOFTWARE, "SOFTWARE"},
+	{unix.SOF_TIMESTAMPING_SYS_HARDWARE, "SYS_HARDWARE"},
+	{unix.SOF_TIMESTAMPING_RAW_HARDWARE, "RAW_HARDWARE"},
+	{unix.SOF_TIMESTAMPING_OPT_ID, "OPT_ID"},
+	{unix.SOF_TIMESTAMPING_TX_SCHED, "TX_SCHED"},
+	{unix.SOF_TIMESTAMPING_TX_ACK, "TX_ACK"},
+	{unix.SOF_TIMESTAMPING_OPT_CMSG, "OPT_CMSG"},
+	{unix.SOF_TIMESTAMPING_OPT_TSONLY, "OPT_TSONLY"},
+	{unix.SOF_TIMESTAMPING_OPT_STATS, "OPT_STATS"},
+	{unix.SOF_TIMESTAMPING_OPT_PKTINFO, "OPT_PKTINFO"},
+	{unix.SOF_TIMESTAMPING_OPT_TX_SWHW, "OPT_TX_SWHW"},
+	{unix.SOF_TIMESTAMPING_BIND_PHC, "BIND_PHC"},
+	{unix.SOF_TIMESTAMPING_OPT_ID_TCP, "OPT_ID_TCP"},
+}
+
+// TimestampingFlagNames returns the names of the SOF_TIMESTAMPING_* flags
+// set in flags, without their prefix, followed by any other bits in hex.
+func TimestampingFlagNames(flags uint32) []string {
+	names := []string{}
+	for _, f := range timestampingFlagNames {
+		if flags&f.flag != 0 {
+			names = append(names, f.name)
+			flags &^= f.flag
+		}
+	}
+	if flags != 0 {
+		names = append(names, fmt.Sprintf("0x%x", flags))
+	}
+	return names
+}
+
 // RxConn receives UDP datagrams with their hardware RX timestamps.
 type RxConn struct {
 	conn *net.UDPConn
