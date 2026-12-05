@@ -75,13 +75,17 @@ type sendRequest struct {
 	b  []byte
 }
 
-// NewSender returns a Sender that sends on conn, which must not be nil, and
-// waits up to timeout for each datagram's TX timestamp. Without explicit
-// keys, it replaces conn with a Conn from reopen after a failed send or a
-// timeout.
+// NewSender returns a Sender that sends on conn and waits up to timeout for
+// each datagram's TX timestamp. Without explicit keys, it replaces conn with
+// a Conn from reopen after a failed send or a timeout. Neither conn nor
+// reopen may be nil, since whether conn has explicit keys is only known once
+// it has sent.
 func NewSender(conn Conn, reopen func() (Conn, error), timeout time.Duration, lg *slog.Logger) *Sender {
 	if conn == nil {
 		panic("txts.NewSender: nil conn")
+	}
+	if reopen == nil {
+		panic("txts.NewSender: nil reopen")
 	}
 	return &Sender{
 		conn:    conn,
