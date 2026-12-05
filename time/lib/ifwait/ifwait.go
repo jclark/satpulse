@@ -204,10 +204,14 @@ func (w *IfWaiter) setError(err error) {
 	w.setErrorLocked(err)
 }
 
-// fail records err as the reason the work goroutine has stopped.
+// fail records err as the reason the work goroutine has stopped, unless it
+// stopped because w was closed.
 func (w *IfWaiter) fail(err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
 	w.failed = true
 	w.setErrorLocked(err)
 }
