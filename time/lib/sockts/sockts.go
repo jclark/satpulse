@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"syscall"
@@ -594,7 +595,7 @@ func decodeRawHWTimestamp64(data []byte) (ptime.Time, bool, error) {
 	if sec == 0 && nsec == 0 {
 		return 0, false, nil
 	}
-	if sec < 0 || nsec < 0 || nsec >= 1_000_000_000 {
+	if sec < 0 || nsec < 0 || nsec >= 1_000_000_000 || sec > (math.MaxInt64-nsec)/1_000_000_000 {
 		return 0, false, fmt.Errorf("invalid hardware timestamp: sec=%d nsec=%d", sec, nsec)
 	}
 	return ptime.Time(sec*1_000_000_000 + nsec), true, nil

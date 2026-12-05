@@ -60,6 +60,11 @@ func TestParseRxTimestamp(t *testing.T) {
 			expect: result{0, false},
 		},
 		{
+			name:      "raw hardware timestamp past 2262",
+			oob:       timestampingCmsg(0, 9223372037, 0),
+			expectErr: true,
+		},
+		{
 			name:      "short payload",
 			oob:       buildCmsg(unix.SOL_SOCKET, unix.SO_TIMESTAMPING_NEW, make([]byte, 16)),
 			expectErr: true,

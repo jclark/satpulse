@@ -237,6 +237,9 @@ func (o *owner) reopenConn(ctx context.Context) {
 		o.events = append(o.events, Event{ID: p.id, Err: ErrReopened})
 	}
 	o.pending = o.pending[:0]
+	if ctx.Err() != nil {
+		return
+	}
 	conn, err := o.s.reopen()
 	if err != nil {
 		if o.reopenFails {
