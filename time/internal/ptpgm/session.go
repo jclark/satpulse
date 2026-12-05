@@ -29,9 +29,9 @@ type GeneralTx interface {
 
 // Net holds the transports for one period during which the network is up:
 // the event socket for receiving, the socket for sending Sync with TX
-// timestamps, and the general socket. ReopenTx opens a new socket for
-// sending Sync, for when the kernel does not support explicit TX timestamp
-// keys and a Sync fails (see txts).
+// timestamps, and the general socket. ReopenTx, which must not be nil, opens
+// a new socket for sending Sync, for when the kernel does not support
+// explicit TX timestamp keys and a Sync fails (see txts).
 type Net struct {
 	Rx       EventRx
 	Tx       txts.Conn
