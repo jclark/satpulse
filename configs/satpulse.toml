@@ -7,7 +7,7 @@
 
 # The only entry you have to edit to get satpulsed to start is speed in the [serial] section.
 # After that, look at config in [gps] section and the [[http]] section.
-# For PTP, look at interface in [phc] section and ptp4l.udsAddress in [ptp] section.
+# For PTP, look at interface in [phc] section and server.socketPath or ptp4l.udsAddress in [ptp] section.
 # For RTK, look at rtcmOutput in [gps] section and the [[ntrip.mountpoint]] section.
 
 ############### GPS receiver ###############
@@ -64,11 +64,13 @@ speed = 9600
 # Uncomment and edit to specify the pin to which the PPS signal is attached
 #pin = 0
 
-# This section controls how to provide information to a PTP server
+# This section controls PTP grandmaster metadata and SatPulse's PTP server
 [ptp]
-# Unix domain socket for PTP management
-# Corresponds to ptp4l uds_address config option
-# Uncomment to make satpulsed update ptp4l
+# Uncomment if using SatPulse's PTP server (satpulsed --ptp-server, run by
+# satpulse-ptp.service): satpulsed sends timing metadata to it on this socket,
+# and the server does not start without it
+#server.socketPath = "/run/satpulse-ptp/metadata.sock"
+# Or uncomment if using linuxptp's ptp4l instead (mutually exclusive with server.socketPath)
 #ptp4l.udsAddress = "/var/run/ptp4l"
 # Uncomment and edit to change the PTP domain number
 #domainNumber = 0
@@ -81,6 +83,15 @@ speed = 9600
 # It will be rounded up to the next value supported by PTP (e.g. 10, 25, 100, 250, 1000).
 # The value before being rounded up is used to choose buckets for Prometheus observability
 #clockAccuracy = 150
+# Uncomment to override PTP server priority1/priority2 (SatPulse's PTP server only; defaults 128)
+#priority1 = 128
+#priority2 = 128
+# Uncomment to set PTPv2 minor version (0 for PTPv2.0 / Windows client, 1 for PTPv2.1).
+# Default is hardware-dependent (0 on CM4/CM5, 1 otherwise).
+#server.ptpMinorVersion = 0
+# Uncomment to adjust NIC PHY packet timestamping latencies in nanoseconds
+#server.ingressLatency = 0
+#server.egressLatency = 0
 
 # This section controls how to provide information to a NTP server
 [ntp]

@@ -422,6 +422,25 @@
         "minorSdoId": {
           "type": "integer"
         },
+        "priority1": {
+          "type": "integer",
+          "default": 128,
+          "minimum": 0,
+          "maximum": 255
+        },
+        "priority2": {
+          "type": "integer",
+          "default": 128,
+          "minimum": 0,
+          "maximum": 255
+        },
+        "clockIdentity": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{6}\\.[0-9a-fA-F]{4}\\.[0-9a-fA-F]{6}$",
+          "not": {
+            "pattern": "^[fF]{6}\\.[fF]{4}\\.[fF]{6}$"
+          }
+        },
         "ptp4l": {
           "type": "object",
           "properties": {
@@ -438,11 +457,62 @@
           "properties": {
             "socketPath": {
               "type": "string"
+            },
+            "ptpMinorVersion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "clockIdentityVersion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "logSyncInterval": {
+              "type": "integer",
+              "default": 0,
+              "minimum": -7,
+              "maximum": 7
+            },
+            "logAnnounceInterval": {
+              "type": "integer",
+              "default": 1,
+              "minimum": -7,
+              "maximum": 7
+            },
+            "logMinDelayReqInterval": {
+              "type": "integer",
+              "default": 0,
+              "minimum": -7,
+              "maximum": 7
+            },
+            "txTimestampTimeout": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "ingressLatency": {
+              "type": "integer",
+              "default": 0,
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "egressLatency": {
+              "type": "integer",
+              "default": 0,
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "initialListen": {
+              "type": "boolean",
+              "default": false
+            },
+            "announceReceiptTimeout": {
+              "type": "integer",
+              "default": 3,
+              "minimum": 2,
+              "maximum": 255
             }
-          },
-          "required": [
-            "socketPath"
-          ]
+          }
         }
       }
     },

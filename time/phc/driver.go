@@ -12,7 +12,7 @@ import (
 )
 
 
-const cm4Flags DriverFlags = DriverKnown | DriverOneEdge | DriverPoll4Hz | DriverCarrier
+const cm4Flags DriverFlags = DriverKnown | DriverOneEdge | DriverPoll4Hz | DriverCarrier | DriverNoPTPv21 | DriverSlowTxTS
 const intelFlags DriverFlags = DriverKnown | DriverBothEdges
 
 // The TI am65-cpts PHC timestamps only the rising edge, but the driver does not set

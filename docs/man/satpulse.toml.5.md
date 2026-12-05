@@ -211,11 +211,11 @@ before=36
 
 ## `ptp` table
 
-SatPulse can update a PTP server (called *grandmaster* in traditional PTP terminology) with metadata about the time.
+SatPulse can update a PTP server (called *grandmaster* in traditional PTP terminology) with metadata about the time, and also provides its own minimal PTP grandmaster server, which is **satpulsed(8)** run with `--ptp-server`, normally by `satpulse-ptp.service`.
 It can update `ptp4l` using PTP management, which is enabled by specifying `ptp4l.udsAddress`,
-or a PTP server that reads timing metadata as lines of JSON from a Unix domain socket, which is enabled by specifying `server.socketPath`.
+or a PTP server that reads timing metadata as lines of JSON from a Unix domain socket, such as SatPulse's, which is enabled by specifying `server.socketPath`.
 
-The `ptp` table controls this. It can have the following keys:
+The `ptp` table holds clock-level (`defaultDS`) PTP settings and the server selection:
 
 * `ptp4l.udsAddress` - a string giving the path of the Unix domain socket used by ptp4l for PTP management. By default
    ptp4l uses `/var/run/ptp4l`, but it can be changed with the ptp4l `uds_address` option. This key must be supplied
@@ -223,6 +223,7 @@ The `ptp` table controls this. It can have the following keys:
 * `server.socketPath` - a string giving the path of the Unix domain socket on which a PTP server listens for timing metadata;
    satpulsed connects to it and sends the clock quality and traceability of the time it provides;
    while it cannot connect, it tries again every 5 seconds.
+   SatPulse's PTP server listens on it, and **satpulsed --ptp-server** exits if it is not set.
    Cannot be used with `ptp4l.udsAddress`.
 * `domainNumber` - the PTP domain number; this defaults to 0
 * `majorSdoId` - the PTP majorSdoId; this defaults to 0; in earlier versions of the PTP standard this is called `transportSpecific`
@@ -239,8 +240,31 @@ The `ptp` table controls this. It can have the following keys:
    but some PTP profiles require specific integer values.
 * `allanDeviation` - the Allan Deviation at a tau of 1 second.
    If specified, this is used to compute `offsetScaledLogVariance`.
+* `priority1` - the PTP `priority1` advertised in Announce messages by SatPulse's PTP server (0 to 255, default 128). Cannot be used with `ptp4l.udsAddress`.
+* `priority2` - the PTP `priority2` advertised in Announce messages by SatPulse's PTP server (0 to 255, default 128). Cannot be used with `ptp4l.udsAddress`.
+* `clockIdentity` - the 8-byte PTP clock identity used by SatPulse's PTP server in the format linuxptp uses (e.g. `"001122.fffe.334455"`). When omitted or `"000000.0000.000000"`, derived from the `[phc]` interface MAC address as `server.clockIdentityVersion` specifies. Cannot be used with `ptp4l.udsAddress`.
 
-Example
+The `[ptp.server]` sub-table holds port-level (`portDS`, `timestampCorrectionPortDS`) and server settings for SatPulse's PTP server. Their values are checked whenever the configuration is loaded:
+
+* `ptpMinorVersion` - PTPv2 minor version to send: `0` (PTPv2.0, header version `0x02` with IEEE 1588-2008 `controlField` values, matching linuxptp 3.1.1 and required by the Windows PTP client and CM4/CM5 BCM54210PE PHY) or `1` (PTPv2.1, header version `0x12` with `controlField` 0, matching linuxptp 4.x). When omitted, defaults to `0` on hardware known not to timestamp PTPv2.1 (CM4/CM5) and `1` otherwise.
+* `clockIdentityVersion` - how the clock identity is derived from the MAC address when `ptp.clockIdentity` is not set: `0` (IEEE 1588-2008, as linuxptp does: MAC `00:11:22:33:44:55` gives `001122.fffe.334455`) or `1` (IEEE 1588-2019: the six octets of the MAC address followed by 0x53 0x50). When omitted, defaults to `ptpMinorVersion`.
+* `logSyncInterval` - log base 2 of the Sync interval in seconds (default `0`, i.e. 1 s).
+* `logAnnounceInterval` - log base 2 of the Announce interval in seconds (default `1`, i.e. 2 s).
+* `logMinDelayReqInterval` - log base 2 of the minimum Delay_Req interval advertised in Delay_Resp messages (default `0`, i.e. 1 s).
+* `txTimestampTimeout` - maximum time in seconds to wait for a hardware TX timestamp after sending a Sync message (float). Must be positive and shorter than the Sync interval. Defaults to `0.1` on hardware with slow MDIO TX timestamps (CM4/CM5) and `0.01` otherwise, so a Sync interval no longer than the default needs a shorter `txTimestampTimeout` set explicitly.
+* `ingressLatency` - RX timestamp latency in nanoseconds, subtracted from hardware RX timestamps, between -10000000 and 10000000 (default `0`).
+* `egressLatency` - TX timestamp latency in nanoseconds, added to hardware TX timestamps, between -10000000 and 10000000 (default `0`).
+* `initialListen` - a boolean; if true, the server waits in the PTP LISTENING state for `announceReceiptTimeout` Announce intervals, plus a random fraction of one, before it first sends anything; it does not wait again when carrier returns (default `false`).
+* `announceReceiptTimeout` - the number of Announce intervals used by `initialListen`, between 2 and 255 (default `3`).
+
+Example using SatPulse's PTP server:
+
+```
+[ptp]
+server.socketPath = "/run/satpulse-ptp/metadata.sock"
+```
+
+Example using **ptp4l(8)**:
 
 ```
 [ptp]

@@ -22,6 +22,7 @@ install -D out/%{goarch}/satpulsetool %{buildroot}/usr/bin/satpulsetool
 install -D out/%{goarch}/satpulsewb %{buildroot}/usr/bin/satpulsewb
 install -D -m 644 out/%{goarch}/satpulse.toml %{buildroot}/etc/satpulse.toml
 install -D -m 644 configs/satpulse@.service %{buildroot}/usr/lib/systemd/system/satpulse@.service
+install -D -m 644 configs/satpulse-ptp.service %{buildroot}/usr/lib/systemd/system/satpulse-ptp.service
 install -D -m 644 configs/chrony.conf %{buildroot}/usr/share/doc/satpulse/chrony.conf
 install -D -m 644 configs/config-schema.json %{buildroot}/usr/share/doc/satpulse/config-schema.json
 for f in `cat out/gpsmsg.files`; do
@@ -56,6 +57,7 @@ fi
 /usr/bin/satpulsewb
 %config(noreplace) /etc/satpulse.toml
 /usr/lib/systemd/system/satpulse@.service
+/usr/lib/systemd/system/satpulse-ptp.service
 /usr/share/doc/satpulse/chrony.conf
 /usr/share/doc/satpulse/config-schema.json
 %dir /usr/share/satpulse

@@ -71,11 +71,11 @@ func OpenClock(ctx context.Context, lg *slog.Logger, ifName string, pinDesc PinD
 		if err != nil {
 			return nil, err
 		}
-		err = waitIface(ctx, lg, w, nil, "does not exist", existTimeout)
+		err = WaitIface(ctx, lg, w, nil, "does not exist", existTimeout)
 		if err != nil {
 			return nil, err
 		}
-		err = waitIface(ctx, lg, w, func(flags net.Flags) bool { return flags&net.FlagUp != 0 }, "is down", 0)
+		err = WaitIface(ctx, lg, w, func(flags net.Flags) bool { return flags&net.FlagUp != 0 }, "is down", 0)
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +107,7 @@ func OpenClock(ctx context.Context, lg *slog.Logger, ifName string, pinDesc PinD
 				return nil, err
 			}
 		}
-		err = waitIface(ctx, lg, w, hasCarrier, "has no carrier", 0)
+		err = WaitIface(ctx, lg, w, hasCarrier, "has no carrier", 0)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +175,11 @@ func (clk *Clock) Name() string {
 	return clk.Path()
 }
 
-func waitIface(ctx context.Context, lg *slog.Logger, w *ifwait.IfWaiter, f func(net.Flags) bool, status string, timeout time.Duration) error {
+// WaitIface waits until the flags of w's interface satisfy f, or with f nil
+// until the interface exists, logging if the wait is long. status describes
+// the interface while it is waited for, as in "has no carrier". A non-zero
+// timeout limits the wait.
+func WaitIface(ctx context.Context, lg *slog.Logger, w *ifwait.IfWaiter, f func(net.Flags) bool, status string, timeout time.Duration) error {
 	var timeoutTimer <-chan time.Time
 	if timeout != 0 {
 		timeoutTimer = time.After(timeout)
@@ -195,7 +199,7 @@ loop:
 			lg.Info("interface not ready; waiting", "name", w.Name(), "status", status)
 			logTimer = nil
 		case <-timeoutTimer:
-			return fmt.Errorf("interface %s %s: waited for %s: giving up", w.Name(), status, existTimeout.String())
+			return fmt.Errorf("interface %s %s: waited for %s: giving up", w.Name(), status, timeout)
 		case <-ctx.Done():
 			return ctx.Err()
 		}
