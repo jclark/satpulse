@@ -282,7 +282,8 @@ func TestSenderCounterKeys(t *testing.T) {
 }
 
 func TestSendQueueFull(t *testing.T) {
-	s := NewSender(newFakeConn(true), nil, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	reopen := func() (Conn, error) { return nil, errors.New("not reopened") }
+	s := NewSender(newFakeConn(true), reopen, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	got := []bool{s.Send(1, nil), s.Send(2, nil)}
 	if expect := []bool{true, false}; !reflect.DeepEqual(got, expect) {
 		t.Errorf("got %v, want %v", got, expect)
