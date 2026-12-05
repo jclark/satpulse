@@ -95,12 +95,11 @@ func runPTPServer(ctx context.Context, lg *slog.Logger, cfg *Config) error {
 	ctx, cancel := context.WithCancel(ctx)
 	netCh := make(chan ptpgm.NetEvent)
 	var wg sync.WaitGroup
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
 	wg.Go(func() { ptpgm.InstanceWorker(ctx, ptp.NewInstance(*ic), md, netCh, settings.TxTimestampTimeout, lg) })
-	if err := serveNet(ctx, lg, w, netCh); err != nil {
+	err = serveNet(ctx, lg, w, netCh)
+	cancel()
+	wg.Wait()
+	if err != nil {
 		return err
 	}
 	lg.Info("PTP server stopped")
