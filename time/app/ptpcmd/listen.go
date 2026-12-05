@@ -70,13 +70,13 @@ func listen(ctx context.Context, v flagVars, out printer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	defer cancel()
 	// Closing the sockets is what interrupts a blocked Read.
-	context.AfterFunc(ctx, func() {
+	defer func() {
 		for _, c := range conns {
 			c.Close()
 		}
-	})
+	}()
+	defer cancel()
 	msgs := make(chan rxMsg)
 	for i, c := range conns {
 		port := ports[i]
