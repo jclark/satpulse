@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jclark/satpulse/gps/ptime"
+	"github.com/jclark/satpulse/time/internal/txts"
 	"github.com/jclark/satpulse/time/lib/ptp"
 	"github.com/jclark/satpulse/time/lib/ptpmsg"
 )
@@ -117,6 +119,10 @@ func (f *fakeTxConn) Close() error {
 	f.closed = true
 	return nil
 }
+
+// noReopenTx is the ReopenTx of a test network. A fakeTxConn has explicit
+// keys, so it is never reopened.
+func noReopenTx() (txts.Conn, error) { return nil, errors.New("not reopened") }
 
 // fakeGeneralTx records the messages written. If block is set, each Write
 // blocks until Close; if gate is set, each Write waits until gate is closed.
@@ -270,7 +276,7 @@ func TestInstanceWorker(t *testing.T) {
 		}()
 
 		rx, tx, gen := newFakeEventRx(), newFakeTxConn(2), newFakeGeneralTx(false)
-		netEvent(netCh, &Net{Rx: rx, Tx: tx, Gen: gen})
+		netEvent(netCh, &Net{Rx: rx, Tx: tx, ReopenTx: noReopenTx, Gen: gen})
 		var req ptpmsg.DelayReqMsg
 		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
 		req.SetMajorSdoID(1)
@@ -325,7 +331,7 @@ func TestInstanceWorker(t *testing.T) {
 
 		// When it comes up again, the sequence numbers continue.
 		tx2, gen2 := newFakeTxConn(0), newFakeGeneralTx(false)
-		netEvent(netCh, &Net{Rx: newFakeEventRx(), Tx: tx2, Gen: gen2})
+		netEvent(netCh, &Net{Rx: newFakeEventRx(), Tx: tx2, ReopenTx: noReopenTx, Gen: gen2})
 		time.Sleep(1100 * time.Millisecond)
 		synctest.Wait()
 		cancel()
@@ -373,7 +379,7 @@ func TestInstanceWorkerBackpressure(t *testing.T) {
 		tx, gen := newFakeTxConn(0), newFakeGeneralTx(false)
 		gen.gate = make(chan struct{})
 		// Announce 0 is due at once, and its write stalls.
-		netEvent(netCh, &Net{Rx: rx, Tx: tx, Gen: gen})
+		netEvent(netCh, &Net{Rx: rx, Tx: tx, ReopenTx: noReopenTx, Gen: gen})
 		var req ptpmsg.DelayReqMsg
 		req.Init(ptpmsg.MessageTypeDelayReq, 1, ptpmsg.DelayReqLength)
 		req.DomainNumber = 2

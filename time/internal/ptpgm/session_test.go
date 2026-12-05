@@ -14,7 +14,7 @@ func TestNetSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tx := newFakeTxConn(0)
 		gen := newFakeGeneralTx(true)
-		s := startNetSession(t.Context(), &Net{Rx: newFakeEventRx(), Tx: tx, Gen: gen}, 10*time.Millisecond,
+		s := startNetSession(t.Context(), &Net{Rx: newFakeEventRx(), Tx: tx, ReopenTx: noReopenTx, Gen: gen}, 10*time.Millisecond,
 			slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if !s.sendGeneral([]byte{0}) {
 			t.Fatal("first message dropped")
