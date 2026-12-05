@@ -222,7 +222,9 @@ These packages are the main building blocks for satpulsed; they are in the appli
 
 `time/internal/timemsg` buffers recent GPS time messages from a receiver and provides methods to retrieve consecutive, second-aligned messages and pulse offset corrections for time synchronization. It receives messages from `time/internal/gpsevent` and provides them to `time/internal/phcsync`. It isolates `time/internal/phcsync` from the complexities of `gps/gpsprot`.
 
-`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine; the setter for a server listening on a Unix domain socket sends them over it as a line of JSON.
+`time/internal/ptpgm` produces the settings that the PTP grandmaster advertises from the synchronization state, and passes them to a setter for the PTP implementation in use. The setter for ptp4l sets them using the PTP management protocol from a worker goroutine; the setter for a server listening on a Unix domain socket sends them over it as a line of JSON. It also provides `InstanceWorker`, which runs a `time/lib/ptp` instance as a PTP server.
+
+`time/internal/txts` sends datagrams and reports their hardware TX timestamps as events tagged with the caller's identifiers. It sends through a `time/lib/sockts` connection.
 
 `time/internal/refclock` provides abstractions for sending clock synchronization samples to external time synchronization services like chrony. It includes a worker goroutine that processes samples from a channel and delivers them to configured refclock implementations.
 
@@ -253,6 +255,8 @@ These packages are reusable libraries for time synchronization. They are in the 
 `time/lib/ptp` implements the subset of PTP that SatPulse's PTP server uses. It defines `TimingMetadata`, the values that a grandmaster takes from its time source, which satpulsed sends to the server as lines of JSON over a Unix domain socket. `Instance` is the protocol core: it holds the state of the server's PTP Instance, builds the messages it sends and handles those it receives, and does no I/O.
 
 `time/lib/pmc` implements a PTP management client. It uses `time/lib/ptpmsg` for the data types and header shared with other PTP messages.
+
+`time/lib/sockts` uses Linux hardware packet timestamping to send and receive UDP datagrams with their hardware timestamps.
 
 `time/lib/ifwait` uses the Linux kernel's netlink subsystem to wait for changes in a network interface's status.
 
