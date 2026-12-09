@@ -1,0 +1,29 @@
+[Unit]
+Description=SatPulse lab pulse capture (%i)
+After=time-sync.target
+Wants=time-sync.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/satpulselab --systemd-log -f "/etc/satpulselab.d/%i.toml"
+Restart=no
+TimeoutStopSec=5
+FinalKillSignal=SIGQUIT
+
+# CAP_SYS_PTRACE / CAP_DAC_READ_SEARCH allow fuser to inspect other users' /proc/<pid>/fd
+# when deciding whether to disable PHC channels on exit.
+# CAP_NET_BIND_SERVICE allows binding low HTTP ports.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=full
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

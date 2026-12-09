@@ -26,6 +26,8 @@ These packages provide entry points for the SatPulse executables. They are in th
 
 `cmd/satpulsed` provides main for satpulsed.
 
+`cmd/satpulselab` provides main for satpulselab.
+
 `cmd/satpulsetool` provides main for satpulsetool.
 
 `cmd/satpulsewb` provides main for satpulsewb, which serves SatPulse Workbench, the browser GUI for interactive GPS receiver configuration and monitoring. It adapts `gps/app/session` to HTTP: session methods become POST endpoints, snapshots GET endpoints, and session events an SSE stream, with a latest-event-per-name cache priming late-joining clients and the high-rate packet stream gated on a subscriber being connected. A per-run token guards the API and event stream, while a newest-window-wins write seat limits mutating operations to one browser window at a time: the per-claim seat value is carried on writer POSTs and broadcast as a sticky `writer` SSE event, so every other window is a live read-only viewer and no stream is ever terminated. Message files are chosen from the library (`msgfile.go`): the catalog endpoint lists the names `msgfile.ListNames` finds in `SATPULSE_GPSMSG_PATH` directories followed by the built-in library, preselecting the session vendor; the select endpoint resolves a name with `msgfile.FindName`, whose validation is the traversal guard, and loads it through the directory's `Load` method. The frontend is the Vite build output of `webui/packages/workbench-http`, embedded as checked-in assets under `dist/` (rebuilt by go generate, like `time/internal/web`).
@@ -205,6 +207,8 @@ These packages provide the public API for time synchronization. They are in the 
 These packages provide daemon orchestration and CLI. They are in the command layer.
 
 `time/app/daemon` implements the satpulsed daemon. It orchestrates all the parts of the satpulsed program. It also handles the TOML config file and provides HTTP endpoints for the web interface and metrics.
+
+`time/app/lab` implements the satpulselab pulse capture program for timing experiments. It captures external timestamp events from multiple channels of a free-running Linux PHC, estimates pulse system time (`tPulse`) via PHC/system clock pairs, monitors for PHC steps, frequency adjustments, and NTP synchronization loss, matches pre-pulse GNSS `qErr` from owned serial ports or read-only `satpulsed` TCP proxies, samples temperature sources, and delivers a homogeneous JSONL stream both to per-run files (with a sidecar metadata JSON file) and over HTTP alongside an HTML status and metadata page.
 
 `time/app/syncsimcmd` implements the `syncsim` subcommand of satpulsetool. It parses configuration and command-line arguments, then orchestrates a discrete-event simulation of the synchronization system using `time/internal/syncsim`.
 
