@@ -1,6 +1,8 @@
 package gpsio
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -11,6 +13,7 @@ import (
 
 type NetConn struct {
 	conn     net.Conn
+	readOnly bool
 	mu       sync.Mutex
 	closed   bool
 	closeErr error
@@ -24,6 +27,17 @@ func OpenSocket(path string) (*NetConn, error) {
 		return nil, err
 	}
 	return &NetConn{conn: conn}, nil
+}
+
+// OpenTCP dials a TCP address and returns a NetConn.
+// When readOnly is true, writes are rejected and ReadOnly reports true.
+func OpenTCP(ctx context.Context, addr string, readOnly bool) (*NetConn, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return &NetConn{conn: conn, readOnly: readOnly}, nil
 }
 
 func (c *NetConn) LocalAddr() string {
@@ -46,6 +60,9 @@ func (c *NetConn) Read(p []byte) (int, error) {
 }
 
 func (c *NetConn) Write(p []byte) (int, error) {
+	if c.readOnly {
+		return 0, errors.New("connection is read-only")
+	}
 	return c.conn.Write(p)
 }
 
@@ -68,7 +85,7 @@ func (c *NetConn) Buffered() (int, error) {
 }
 
 func (c *NetConn) ReadOnly() bool {
-	return false
+	return c.readOnly
 }
 
 // Direct reports that a unix-socket port is not a direct hardware
