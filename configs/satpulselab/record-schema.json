@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "A line of the satpulselab record stream. The two kinds of record are told apart by their fields.",
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "A pulse on a channel",
+      "additionalProperties": false,
+      "required": [
+        "chan",
+        "timestamp",
+        "tRead"
+      ],
+      "properties": {
+        "chan": {
+          "description": "Name of the channel",
+          "type": "string"
+        },
+        "timestamp": {
+          "description": "PHC timestamp of the pulse in decimal seconds",
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?$"
+        },
+        "tRead": {
+          "type": "string",
+          "format": "date-time",
+          "description": "System time at which the event was read"
+        },
+        "tPulse": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Estimated system time of the pulse"
+        },
+        "qErr": {
+          "description": "Quantization error reported by the channel's receiver for the pulse, in nanoseconds",
+          "type": "number"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "description": "A reading of a sensor",
+      "additionalProperties": false,
+      "required": [
+        "sensor",
+        "tRead"
+      ],
+      "properties": {
+        "sensor": {
+          "description": "Name of the sensor",
+          "type": "string"
+        },
+        "temp": {
+          "description": "Temperature in degrees Celsius",
+          "type": "number"
+        },
+        "tRead": {
+          "type": "string",
+          "format": "date-time",
+          "description": "System time at which the sensor was read"
+        }
+      }
+    }
+  ]
+}

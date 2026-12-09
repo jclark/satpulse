@@ -1,0 +1,262 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phc",
+    "channel"
+  ],
+  "properties": {
+    "phc": {
+      "type": "object",
+      "description": "The PTP hardware clock; give either device or interface",
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "description": "Path of the PTP hardware clock device",
+          "type": "string"
+        },
+        "interface": {
+          "description": "Network interface whose PTP hardware clock is used",
+          "type": "string"
+        },
+        "sensor": {
+          "description": "Name of the preferred sensor for the PHC's own clock",
+          "type": "string"
+        }
+      }
+    },
+    "channel": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "phc"
+        ],
+        "properties": {
+          "name": {
+            "description": "Name of the channel, used in records",
+            "type": "string"
+          },
+          "phc": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "description": "External timestamp channel index",
+                "type": "integer",
+                "minimum": 0
+              },
+              "pin": {
+                "description": "Pin to route to the channel, on a PHC with pins",
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "oscillator": {
+            "description": "The channel's signal is a divided oscillator: its phase is arbitrary and its frequency is what matters",
+            "type": "boolean",
+            "default": false
+          },
+          "sensor": {
+            "description": "Name of the preferred sensor for the channel's oscillator",
+            "type": "string"
+          },
+          "serial": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "device"
+            ],
+            "properties": {
+              "device": {
+                "description": "Serial device of the channel's GNSS receiver",
+                "type": "string"
+              },
+              "speed": {
+                "type": "integer"
+              }
+            }
+          },
+          "tcp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "address"
+            ],
+            "properties": {
+              "address": {
+                "description": "Address of a satpulsed TCP proxy for the channel's GNSS receiver, read only",
+                "type": "string"
+              }
+            }
+          },
+          "gps": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "type": "boolean",
+                "default": false
+              },
+              "vendor": {
+                "type": "string",
+                "enum": [
+                  "Allystar",
+                  "Bynav",
+                  "ComNav",
+                  "Furuno",
+                  "MediaTek",
+                  "NovAtel",
+                  "Quectel",
+                  "Septentrio",
+                  "SinoGNSS",
+                  "SkyTraq",
+                  "Techtotop",
+                  "Trimble",
+                  "u-blox",
+                  "Unicore",
+                  "Zhongke",
+                  "other"
+                ]
+              },
+              "resurvey": {
+                "type": "boolean",
+                "default": false
+              },
+              "surveyTime": {
+                "type": "integer",
+                "default": 2000
+              },
+              "surveyAcc": {
+                "type": "number",
+                "default": 20
+              },
+              "fixedPosECEF": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "fixedPosLLH": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  {
+                    "type": "number",
+                    "minimum": -500,
+                    "maximum": 10000
+                  }
+                ],
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "fixedPosAcc": {
+                "type": "number",
+                "default": 20
+              },
+              "antennaCableDelay": {
+                "type": "number"
+              },
+              "antennaCableLength": {
+                "type": "number"
+              },
+              "antennaCableVF": {
+                "type": "number",
+                "default": 0.66
+              },
+              "timeGNSS": {
+                "type": "string",
+                "enum": [
+                  "GPS",
+                  "GAL",
+                  "Galileo",
+                  "BDS",
+                  "BeiDou",
+                  "GLO",
+                  "GLONASS"
+                ]
+              },
+              "minElevation": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              }
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "description": "Name of the sensor, used in records; typically what it measures",
+            "type": "string"
+          },
+          "path": {
+            "description": "A sysfs temperature file in millidegrees Celsius, or the directory of an IIO, hwmon or thermal zone device",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "description": "Address to listen on; no HTTP server when absent",
+          "type": "string"
+        },
+        "history": {
+          "description": "Number of records kept in memory for clients that connect during a run",
+          "type": "integer",
+          "minimum": 0,
+          "default": 86400
+        }
+      }
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "Directory for the files of each run",
+          "type": "string",
+          "default": "/var/log/satpulselab"
+        },
+        "name": {
+          "description": "Instance name used in file names; defaults to the name of the configuration file without its extension",
+          "type": "string"
+        },
+        "verbose": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  }
+}

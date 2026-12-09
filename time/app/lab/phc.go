@@ -31,7 +31,6 @@ type resolvedChan struct {
 	pin      uint32
 	hasPin   bool
 	edges    int
-	temp     string
 }
 
 type phcHandle struct {
@@ -121,7 +120,6 @@ func (h *phcHandle) resolveChannels(cfgs []ChannelConfig) error {
 		rc := resolvedChan{
 			cfgIndex: i,
 			name:     cc.Name,
-			temp:     cc.Temp,
 		}
 		if !hasPins {
 			if cc.PHC.Pin != nil {

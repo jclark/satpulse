@@ -359,7 +359,7 @@ nav a { margin-right: 1rem; }
 <h2>Channels</h2>
 <table>
 <tr>
-<th>Name</th><th>Index</th><th>Pin</th><th>Edges</th><th>Pulses</th><th>Last timestamp</th><th>Last tPulse</th><th>Last qErr (ns)</th><th>qErr matched/missed</th><th>Receiver</th><th>Temp</th>
+<th>Name</th><th>Index</th><th>Pin</th><th>Edges</th><th>Pulses</th><th>Last timestamp</th><th>Last tPulse</th><th>Last qErr (ns)</th><th>qErr matched/missed</th><th>Receiver</th><th>Sensor</th>
 </tr>
 {{range .Status.Channels}}
 <tr>
@@ -373,18 +373,19 @@ nav a { margin-right: 1rem; }
 <td>{{fmtFloat .LastQErr 3}}</td>
 <td>{{if .ReceiverKind}}{{.QErrMatched}} / {{.QErrMissed}}{{else}}-{{end}}</td>
 <td>{{if .ReceiverKind}}{{.ReceiverKind}}: <code>{{.ReceiverSource}}</code>{{if not .ReceiverConnected}} <span class="bad">(disconnected{{if .ReceiverError}}: {{.ReceiverError}}{{end}})</span>{{end}}{{else}}-{{end}}</td>
-<td>{{if .TempSource}}{{.TempSource}}{{else}}-{{end}}</td>
+<td>{{if .Sensor}}{{.Sensor}}{{else}}-{{end}}</td>
 </tr>
 {{end}}
 </table>
 
-{{if .Status.Temp}}
-<h2>Temperature</h2>
+{{if .Status.Sensors}}
+<h2>Sensors</h2>
 <table>
-<tr><th>Name</th><th>Path</th><th>Celsius</th><th>Updated</th><th>Status</th></tr>
-{{range .Status.Temp}}
+<tr><th>Name</th><th>Device</th><th>Path</th><th>Celsius</th><th>Updated</th><th>Status</th></tr>
+{{range .Status.Sensors}}
 <tr>
 <td><strong>{{.Name}}</strong></td>
+<td>{{if .Device}}{{.Device}}{{else}}-{{end}}</td>
 <td><code>{{.Path}}</code></td>
 <td>{{fmtFloat .Celsius 4}}</td>
 <td><code>{{fmtTime .UpdatedAt}}</code></td>

@@ -1,0 +1,151 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "The constant metadata of a satpulselab run",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "startTime",
+    "instance",
+    "run",
+    "phc",
+    "channels"
+  ],
+  "properties": {
+    "version": {
+      "description": "Version of satpulselab",
+      "type": "string"
+    },
+    "startTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "run": {
+      "description": "Number that distinguishes the runs of an instance",
+      "type": "integer",
+      "minimum": 1
+    },
+    "phc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "exttsChans",
+        "freqOffset"
+      ],
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "interface": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "exttsChans": {
+          "description": "Number of external timestamp channels of the PHC",
+          "type": "integer"
+        },
+        "pins": {
+          "type": "integer"
+        },
+        "freqOffset": {
+          "description": "Frequency adjustment of the PHC at the start of the run, in parts per billion",
+          "type": "number"
+        },
+        "sensor": {
+          "description": "Name of the preferred sensor for the PHC's own clock",
+          "type": "string"
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "phcIndex"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phcIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "phcPin": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges": {
+            "description": "Number of edges of each pulse that are timestamped",
+            "type": "integer"
+          },
+          "oscillator": {
+            "description": "The channel's phase is arbitrary and its frequency is what matters",
+            "type": "boolean"
+          },
+          "sensor": {
+            "description": "Name of the preferred sensor for the channel's oscillator",
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "tcp": {
+            "type": "string"
+          },
+          "receiver": {
+            "description": "The receiver as identified when it was configured",
+            "type": "object"
+          },
+          "config": {
+            "description": "The configuration read back from the receiver",
+            "type": "object"
+          }
+        }
+      }
+    },
+    "sensors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path",
+          "measure"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "device": {
+            "description": "The kernel's name for the device",
+            "type": "string"
+          },
+          "measure": {
+            "description": "The readings that the sensor's records carry",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "temp"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

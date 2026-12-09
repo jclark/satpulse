@@ -15,19 +15,23 @@ import (
 )
 
 const (
-	tempSampleInterval = time.Second
-	tempStaleAge       = 15 * time.Second
+	sensorSampleInterval = time.Second
+	sensorStaleAge       = 15 * time.Second
 )
 
-type tempSampler struct {
+// measureTemp names the temperature reading, in sensor records and in the metadata.
+const measureTemp = "temp"
+
+// sensorSampler reads every sensor periodically and gives each reading as a record.
+type sensorSampler struct {
 	mu      sync.RWMutex
-	entries []*tempEntry
-	byName  map[string]*tempEntry
+	entries []*sensorEntry
 }
 
-type tempEntry struct {
+type sensorEntry struct {
 	name      string
 	path      string
+	device    string
 	reader    tempReader
 	hasVal    bool
 	celsius   float64
@@ -40,127 +44,151 @@ type tempReader interface {
 	readCelsius() (float64, error)
 }
 
-func newTempSampler(cfgs []TempConfig) (*tempSampler, error) {
-	ts := &tempSampler{
-		entries: make([]*tempEntry, len(cfgs)),
-		byName:  make(map[string]*tempEntry, len(cfgs)),
-	}
+func newSensorSampler(cfgs []SensorConfig) (*sensorSampler, error) {
+	ss := &sensorSampler{entries: make([]*sensorEntry, len(cfgs))}
 	now := time.Now().UTC()
 	for i, c := range cfgs {
 		r, err := resolveTempReader(c.Path)
 		if err != nil {
-			return nil, fmt.Errorf("temp %q: %w", c.Name, err)
+			return nil, fmt.Errorf("sensor %q: %w", c.Name, err)
 		}
 		v, err := r.readCelsius()
 		if err != nil {
-			return nil, fmt.Errorf("temp %q: initial read failed: %w", c.Name, err)
+			return nil, fmt.Errorf("sensor %q: initial read failed: %w", c.Name, err)
 		}
-		e := &tempEntry{
+		ss.entries[i] = &sensorEntry{
 			name:      c.Name,
 			path:      c.Path,
+			device:    sensorDevice(c.Path),
 			reader:    r,
 			hasVal:    true,
 			celsius:   v,
 			updatedAt: now,
 		}
-		ts.entries[i] = e
-		ts.byName[c.Name] = e
 	}
-	return ts, nil
+	return ss, nil
 }
 
-func (ts *tempSampler) start(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, onWarning func(string)) {
-	if len(ts.entries) == 0 {
-		return
+// start launches the sampling goroutine and returns the channel of its records,
+// which is nil when there are no sensors.
+func (ss *sensorSampler) start(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, onWarning func(string)) <-chan SensorRecord {
+	if len(ss.entries) == 0 {
+		return nil
 	}
+	ch := make(chan SensorRecord, len(ss.entries))
 	wg.Go(func() {
-		ticker := time.NewTicker(tempSampleInterval)
+		ticker := time.NewTicker(sensorSampleInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				ts.sampleAll(lg, onWarning)
+			}
+			for _, rec := range ss.sampleAll(lg, onWarning) {
+				select {
+				case ch <- rec:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	})
+	return ch
 }
 
-func (ts *tempSampler) sampleAll(lg *slog.Logger, onWarning func(string)) {
-	now := time.Now().UTC()
-	for _, e := range ts.entries {
+// sampleAll reads every sensor once and returns a record for each that could be read.
+func (ss *sensorSampler) sampleAll(lg *slog.Logger, onWarning func(string)) []SensorRecord {
+	var recs []SensorRecord
+	for _, e := range ss.entries {
 		v, err := e.reader.readCelsius()
-		ts.mu.Lock()
+		tRead := time.Now().UTC()
+		ss.mu.Lock()
 		if err != nil {
 			e.errCount++
 			e.lastError = err.Error()
 			count := e.errCount
-			ts.mu.Unlock()
+			ss.mu.Unlock()
 			if count == 1 {
-				msg := fmt.Sprintf("temperature read failed for %s: %v", e.name, err)
-				lg.Warn(msg, "temp", e.name, "path", e.path)
+				msg := fmt.Sprintf("sensor %s: read failed: %v", e.name, err)
+				lg.Warn(msg, "sensor", e.name, "path", e.path)
 				if onWarning != nil {
 					onWarning(msg)
 				}
 			} else if count == 2 {
-				lg.Warn("continuing to fail reading temperature", "temp", e.name, "path", e.path, "err", err)
+				lg.Warn("continuing to fail reading sensor", "sensor", e.name, "path", e.path, "err", err)
 			}
 			continue
 		}
 		prevErrs := e.errCount
 		e.hasVal = true
 		e.celsius = v
-		e.updatedAt = now
+		e.updatedAt = tRead
 		e.errCount = 0
 		e.lastError = ""
-		ts.mu.Unlock()
+		ss.mu.Unlock()
 		if prevErrs >= 2 {
-			lg.Info("resumed reading temperature", "temp", e.name, "celsius", v)
+			lg.Info("resumed reading sensor", "sensor", e.name, "celsius", v)
 		}
+		recs = append(recs, SensorRecord{Sensor: e.name, Temp: v, TRead: tRead})
 	}
+	return recs
 }
 
-// reading returns the latest temperature in degrees Celsius of the named
-// source, or nil when name is empty or no fresh reading is available.
-func (ts *tempSampler) reading(name string, now time.Time) *float64 {
-	if ts == nil || name == "" {
+func (ss *sensorSampler) metadata() []SensorMetadata {
+	if len(ss.entries) == 0 {
 		return nil
 	}
-	ts.mu.RLock()
-	defer ts.mu.RUnlock()
-	e, ok := ts.byName[name]
-	if !ok || !e.hasVal || now.Sub(e.updatedAt) > tempStaleAge {
-		return nil
+	md := make([]SensorMetadata, len(ss.entries))
+	for i, e := range ss.entries {
+		md[i] = SensorMetadata{Name: e.name, Path: e.path, Device: e.device, Measure: []string{measureTemp}}
 	}
-	v := e.celsius
-	return &v
+	return md
 }
 
-func (ts *tempSampler) snapshots() []TempStatus {
-	if ts == nil || len(ts.entries) == 0 {
+func (ss *sensorSampler) snapshots() []SensorStatus {
+	if ss == nil || len(ss.entries) == 0 {
 		return nil
 	}
 	now := time.Now().UTC()
-	ts.mu.RLock()
-	defer ts.mu.RUnlock()
-	out := make([]TempStatus, len(ts.entries))
-	for i, e := range ts.entries {
-		st := TempStatus{
-			Name:  e.name,
-			Path:  e.path,
-			Error: e.lastError,
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	out := make([]SensorStatus, len(ss.entries))
+	for i, e := range ss.entries {
+		st := SensorStatus{
+			Name:   e.name,
+			Path:   e.path,
+			Device: e.device,
+			Error:  e.lastError,
 		}
 		if e.hasVal {
 			v := e.celsius
 			t := e.updatedAt
 			st.Celsius = &v
 			st.UpdatedAt = &t
-			st.Stale = now.Sub(e.updatedAt) > tempStaleAge
+			st.Stale = now.Sub(e.updatedAt) > sensorStaleAge
 		}
 		out[i] = st
 	}
 	return out
+}
+
+// sensorDevice returns the kernel's name for the device that path belongs to,
+// or "" when it gives none: the name file of an IIO or hwmon device, or the
+// type file of a thermal zone. path is the device's directory or a file in it.
+func sensorDevice(path string) string {
+	dir := path
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		dir = filepath.Dir(path)
+	}
+	for _, f := range []string{"name", "type"} {
+		if data, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+			if s := strings.TrimSpace(string(data)); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // resolveTempReader inspects path and builds a reader for either a direct sysfs

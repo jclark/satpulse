@@ -14,7 +14,7 @@ import (
 	"github.com/jclark/satpulse/gps/ptime"
 )
 
-// Record is one line of the JSONL pulse stream.
+// Record is the line of the JSONL stream for a pulse.
 // It has no type field so clock-model tools can read it directly.
 type Record struct {
 	Chan      string     `json:"chan"`
@@ -22,21 +22,25 @@ type Record struct {
 	TRead     time.Time  `json:"tRead"`
 	TPulse    *time.Time `json:"tPulse,omitempty"`
 	QErr      *float64   `json:"qErr,omitempty"`
-	// Temp is the temperature of the channel's oscillator and RefTemp that of
-	// the PHC's clock, both in degrees Celsius.
-	Temp    *float64 `json:"temp,omitempty"`
-	RefTemp *float64 `json:"refTemp,omitempty"`
+}
+
+// SensorRecord is the line of the JSONL stream for a reading of a sensor.
+// It is told apart from a pulse record by its fields.
+type SensorRecord struct {
+	Sensor string    `json:"sensor"`
+	Temp   float64   `json:"temp"` // degrees Celsius
+	TRead  time.Time `json:"tRead"`
 }
 
 // Metadata holds the constant metadata for a run.
 type Metadata struct {
-	Version   string         `json:"version"`
-	StartTime time.Time      `json:"startTime"`
-	Instance  string         `json:"instance"`
-	Run       int            `json:"run"`
-	PHC       PHCMetadata    `json:"phc"`
-	Channels  []ChanMetadata `json:"channels"`
-	Temp      []TempMetadata `json:"temp,omitempty"`
+	Version   string           `json:"version"`
+	StartTime time.Time        `json:"startTime"`
+	Instance  string           `json:"instance"`
+	Run       int              `json:"run"`
+	PHC       PHCMetadata      `json:"phc"`
+	Channels  []ChanMetadata   `json:"channels"`
+	Sensors   []SensorMetadata `json:"sensors,omitempty"`
 }
 
 // PHCMetadata describes the PHC used by a run.
@@ -47,7 +51,8 @@ type PHCMetadata struct {
 	ExttsChans int     `json:"exttsChans"`
 	Pins       int     `json:"pins,omitempty"`
 	FreqOffset float64 `json:"freqOffset"`
-	Temp       string  `json:"temp,omitempty"`
+	// Sensor names the preferred sensor for the PHC's clock.
+	Sensor string `json:"sensor,omitempty"`
 }
 
 // ChanMetadata describes one configured channel in Metadata.
@@ -58,17 +63,21 @@ type ChanMetadata struct {
 	Edges    int     `json:"edges,omitempty"`
 	// Oscillator marks a channel whose phase is arbitrary and whose frequency is what matters.
 	Oscillator bool                  `json:"oscillator,omitempty"`
-	Temp       string                `json:"temp,omitempty"`
+	Sensor     string                `json:"sensor,omitempty"` // the preferred sensor
 	Serial     string                `json:"serial,omitempty"`
 	TCP        string                `json:"tcp,omitempty"`
 	Receiver   *gpsprot.ReceiverInfo `json:"receiver,omitempty"`
 	Config     *gpsprot.ConfigProps  `json:"config,omitempty"`
 }
 
-// TempMetadata describes one configured temperature source in Metadata.
-type TempMetadata struct {
+// SensorMetadata describes one configured sensor in Metadata.
+type SensorMetadata struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Device is the kernel's name for the device, when it gives one.
+	Device string `json:"device,omitempty"`
+	// Measure lists the readings that the sensor's records carry.
+	Measure []string `json:"measure"`
 }
 
 // runFiles owns the per-run stream JSONL file and sidecar metadata JSON file.
@@ -190,7 +199,7 @@ func (rf *runFiles) close() error {
 	return errors.Join(err1, err2)
 }
 
-func marshalRecord(rec Record) ([]byte, error) {
+func marshalRecord(rec any) ([]byte, error) {
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return nil, err

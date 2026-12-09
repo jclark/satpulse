@@ -52,16 +52,12 @@ func TestRecordJSONFormat(t *testing.T) {
 	tRead := time.Date(2026, 6, 1, 12, 0, 0, 500000, time.UTC)
 	tPulse := time.Date(2026, 6, 1, 12, 0, 0, 123, time.UTC)
 	qErr := -3.456
-	temp := 27.125
-	refTemp := 31.5
 	rec := Record{
 		Chan:      "f9t",
 		Timestamp: ptime.Unix(12345, 678901234),
 		TRead:     tRead,
 		TPulse:    &tPulse,
 		QErr:      &qErr,
-		Temp:      &temp,
-		RefTemp:   &refTemp,
 	}
 	line, err := marshalRecord(rec)
 	if err != nil {
@@ -86,12 +82,6 @@ func TestRecordJSONFormat(t *testing.T) {
 	if m["qErr"] != -3.456 {
 		t.Errorf("qErr = %v, want -3.456", m["qErr"])
 	}
-	if m["temp"] != 27.125 {
-		t.Errorf("temp = %v, want 27.125", m["temp"])
-	}
-	if m["refTemp"] != 31.5 {
-		t.Errorf("refTemp = %v, want 31.5", m["refTemp"])
-	}
 
 	// Minimal record omits optional fields.
 	minLine, err := marshalRecord(Record{
@@ -106,9 +96,24 @@ func TestRecordJSONFormat(t *testing.T) {
 	if err := json.Unmarshal(minLine, &m2); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"tPulse", "qErr", "temp", "refTemp"} {
+	for _, k := range []string{"tPulse", "qErr", "temp", "sensor"} {
 		if _, present := m2[k]; present {
 			t.Errorf("minimal record unexpectedly included %q", k)
 		}
+	}
+}
+
+func TestSensorRecordJSONFormat(t *testing.T) {
+	line, err := marshalRecord(SensorRecord{
+		Sensor: "tcxo",
+		Temp:   32.5,
+		TRead:  time.Date(2026, 6, 1, 12, 0, 0, 500000000, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("marshalRecord: %v", err)
+	}
+	const expect = `{"sensor":"tcxo","temp":32.5,"tRead":"2026-06-01T12:00:00.5Z"}` + "\n"
+	if string(line) != expect {
+		t.Errorf("got  %s\nwant %s", line, expect)
 	}
 }

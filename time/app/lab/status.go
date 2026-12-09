@@ -53,13 +53,14 @@ type ChannelStatus struct {
 	ReceiverConnected bool        `json:"receiverConnected,omitempty"`
 	ReceiverLastMsg   *time.Time  `json:"receiverLastMsg,omitempty"`
 	ReceiverError     string      `json:"receiverError,omitempty"`
-	TempSource        string      `json:"tempSource,omitempty"`
+	Sensor            string      `json:"sensor,omitempty"`
 }
 
-// TempStatus summarizes the latest reading of one temperature source.
-type TempStatus struct {
+// SensorStatus summarizes the latest reading of one sensor.
+type SensorStatus struct {
 	Name      string     `json:"name"`
 	Path      string     `json:"path"`
+	Device    string     `json:"device,omitempty"`
 	Celsius   *float64   `json:"celsius,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	Stale     bool       `json:"stale,omitempty"`
@@ -80,7 +81,7 @@ type StatusSnapshot struct {
 	NTP           NTPStatus       `json:"ntp"`
 	PHC           PHCStatus       `json:"phc"`
 	Channels      []ChannelStatus `json:"channels"`
-	Temp          []TempStatus    `json:"temp,omitempty"`
+	Sensors       []SensorStatus  `json:"sensors,omitempty"`
 	Warnings      []WarningEntry  `json:"warnings,omitempty"`
 }
 
@@ -94,11 +95,11 @@ type runStatus struct {
 	chans      []ChannelStatus
 	chanByName map[string]int
 	warnings   []WarningEntry
-	temps      *tempSampler
+	sensors    *sensorSampler
 	hub        *streamHub
 }
 
-func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime.State, temps *tempSampler, hub *streamHub) *runStatus {
+func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime.State, sensors *sensorSampler, hub *streamHub) *runStatus {
 	rs := &runStatus{
 		meta:       meta,
 		streamPath: streamPath,
@@ -110,7 +111,7 @@ func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime
 		},
 		chans:      make([]ChannelStatus, len(meta.Channels)),
 		chanByName: make(map[string]int, len(meta.Channels)),
-		temps:      temps,
+		sensors:    sensors,
 		hub:        hub,
 	}
 	if ntpState != nil {
@@ -118,11 +119,11 @@ func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime
 	}
 	for i, ch := range meta.Channels {
 		cs := ChannelStatus{
-			Name:       ch.Name,
-			PHCIndex:   ch.PHCIndex,
-			PHCPin:     ch.PHCPin,
-			Edges:      ch.Edges,
-			TempSource: ch.Temp,
+			Name:     ch.Name,
+			PHCIndex: ch.PHCIndex,
+			PHCPin:   ch.PHCPin,
+			Edges:    ch.Edges,
+			Sensor:   ch.Sensor,
 		}
 		if ch.Serial != "" {
 			cs.ReceiverKind = "serial"
@@ -257,8 +258,8 @@ func (rs *runStatus) snapshot() StatusSnapshot {
 	if rs.hub != nil {
 		snap.StreamClients, snap.HistoryLen, snap.HistoryCap = rs.hub.stats()
 	}
-	if rs.temps != nil {
-		snap.Temp = rs.temps.snapshots()
+	if rs.sensors != nil {
+		snap.Sensors = rs.sensors.snapshots()
 	}
 	return snap
 }

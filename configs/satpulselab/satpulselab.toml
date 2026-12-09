@@ -1,0 +1,48 @@
+#:schema satpulselab-schema.json
+
+# Configuration file for satpulselab
+
+# Comments without a space following the "#" are disabled settings.
+# Enable by deleting the "#"
+
+[phc]
+# The PTP hardware clock whose external timestamp channels are captured:
+# either a device or the clock of a network interface.
+device = "/dev/ptp0"
+#interface = "eth0"
+# The preferred sensor for the clock of the PHC itself.
+#sensor = "tcxo"
+
+# One [[channel]] for each external timestamp channel to capture.
+[[channel]]
+name = "gnss"
+phc.index = 0
+# On a PHC with pins, the pin to route to the channel.
+#phc.pin = 0
+# A GNSS receiver on a serial port that the experiment owns.
+#serial.device = "/dev/ttyS1"
+#serial.speed = 115200
+# Probe the receiver and configure its time pulse and time pulse message.
+#gps.config = true
+#gps.vendor = "u-blox"
+# Or a satpulsed TCP proxy, which is only read.
+#tcp.address = "127.0.0.1:2005"
+
+#[[channel]]
+#name = "rb"
+#phc.index = 1
+# The signal is a divided oscillator: its phase is arbitrary.
+#oscillator = true
+#sensor = "rb"
+
+# One [[sensor]] for each sensor to read. The path is a sysfs temperature
+# file, or the directory of an IIO, hwmon or thermal zone device.
+#[[sensor]]
+#name = "tcxo"
+#path = "/sys/bus/iio/devices/iio:device0"
+
+[http]
+#listen = ":8080"
+
+[log]
+#dir = "/var/log/satpulselab"

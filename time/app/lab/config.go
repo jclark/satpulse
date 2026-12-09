@@ -16,16 +16,16 @@ import (
 type Config struct {
 	PHC     PHCConfig       `toml:"phc"`
 	Channel []ChannelConfig `toml:"channel"`
-	Temp    []TempConfig    `toml:"temp"`
+	Sensor  []SensorConfig  `toml:"sensor"`
 	HTTP    HTTPConfig      `toml:"http"`
 	Log     LogConfig       `toml:"log"`
 }
 
-// PHCConfig selects the PTP hardware clock and its optional temperature source.
+// PHCConfig selects the PTP hardware clock and the preferred sensor for its clock.
 type PHCConfig struct {
 	Device    string `toml:"device"`
 	Interface string `toml:"interface"`
-	Temp      string `toml:"temp"`
+	Sensor    string `toml:"sensor"`
 }
 
 // ChannelConfig describes one external timestamp channel of the PHC.
@@ -33,7 +33,7 @@ type ChannelConfig struct {
 	Name       string           `toml:"name"`
 	PHC        ChannelPHCConfig `toml:"phc"`
 	Oscillator bool             `toml:"oscillator"`
-	Temp       string           `toml:"temp"`
+	Sensor     string           `toml:"sensor"`
 	Serial     *SerialConfig    `toml:"serial"`
 	TCP        *TCPConfig       `toml:"tcp"`
 	GPS        GPSConfig        `toml:"gps"`
@@ -56,8 +56,8 @@ type TCPConfig struct {
 	Address string `toml:"address"`
 }
 
-// TempConfig describes a named temperature source on disk (sysfs file or IIO/hwmon directory).
-type TempConfig struct {
+// SensorConfig describes a named sensor on disk (sysfs file or IIO/hwmon directory).
+type SensorConfig struct {
 	Name string `toml:"name"`
 	Path string `toml:"path"`
 }
@@ -132,23 +132,23 @@ func (cfg *Config) Validate() error {
 	if cfg.PHC.Device != "" && cfg.PHC.Interface != "" {
 		return configErrorf("[phc]: device and interface cannot both be specified")
 	}
-	temps := make(map[string]struct{}, len(cfg.Temp))
-	for i := range cfg.Temp {
-		t := &cfg.Temp[i]
-		if t.Name == "" {
-			return configErrorf("temp[%d]: name is required", i)
+	sensors := make(map[string]struct{}, len(cfg.Sensor))
+	for i := range cfg.Sensor {
+		sc := &cfg.Sensor[i]
+		if sc.Name == "" {
+			return configErrorf("sensor[%d]: name is required", i)
 		}
-		if t.Path == "" {
-			return configErrorf("temp %q: path is required", t.Name)
+		if sc.Path == "" {
+			return configErrorf("sensor %q: path is required", sc.Name)
 		}
-		if _, dup := temps[t.Name]; dup {
-			return configErrorf("temp: duplicate name %q", t.Name)
+		if _, dup := sensors[sc.Name]; dup {
+			return configErrorf("sensor: duplicate name %q", sc.Name)
 		}
-		temps[t.Name] = struct{}{}
+		sensors[sc.Name] = struct{}{}
 	}
-	if cfg.PHC.Temp != "" {
-		if _, ok := temps[cfg.PHC.Temp]; !ok {
-			return configErrorf("[phc]: unknown temp source %q", cfg.PHC.Temp)
+	if cfg.PHC.Sensor != "" {
+		if _, ok := sensors[cfg.PHC.Sensor]; !ok {
+			return configErrorf("[phc]: unknown sensor %q", cfg.PHC.Sensor)
 		}
 	}
 	if len(cfg.Channel) == 0 {
@@ -168,9 +168,9 @@ func (cfg *Config) Validate() error {
 		if ch.PHC.Index == nil && ch.PHC.Pin == nil {
 			return configErrorf("channel %q: must specify phc.index or phc.pin", ch.Name)
 		}
-		if ch.Temp != "" {
-			if _, ok := temps[ch.Temp]; !ok {
-				return configErrorf("channel %q: unknown temp source %q", ch.Name, ch.Temp)
+		if ch.Sensor != "" {
+			if _, ok := sensors[ch.Sensor]; !ok {
+				return configErrorf("channel %q: unknown sensor %q", ch.Name, ch.Sensor)
 			}
 		}
 		if ch.Serial != nil && ch.TCP != nil {

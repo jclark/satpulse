@@ -1,6 +1,7 @@
 package lab
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,11 +9,32 @@ import (
 	"github.com/jclark/satpulse/gps/gpsprot"
 )
 
+const configsDir = "../../../configs/satpulselab"
+
+func TestLoadConfig(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join(configsDir, "*.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no config files found in %s", configsDir)
+	}
+	for _, path := range paths {
+		cfg, _, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("error loading %s: %v", path, err)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("error validating %s: %v", path, err)
+		}
+	}
+}
+
 func TestConfigValid(t *testing.T) {
 	tomlCfg := `
 [phc]
 device = "/dev/ptp_mctc"
-temp = "tcxo"
+sensor = "tcxo"
 
 [[channel]]
 name = "f9t"
@@ -34,13 +56,13 @@ tcp.address = "127.0.0.1:2005"
 name = "rb"
 phc.index = 17
 oscillator = true
-temp = "rb_temp"
+sensor = "rb_temp"
 
-[[temp]]
+[[sensor]]
 name = "tcxo"
 path = "/sys/bus/iio/devices/iio:device0"
 
-[[temp]]
+[[sensor]]
 name = "rb_temp"
 path = "/sys/class/hwmon/hwmon0/temp1_input"
 
@@ -143,12 +165,12 @@ func TestConfigErrors(t *testing.T) {
 			toml: "[phc]\ndevice = '/dev/ptp0'\n[[channel]]\nname = 'a'\nphc.index = 0\ngps.config = true\n",
 		},
 		{
-			name: "unknown phc temp",
-			toml: "[phc]\ndevice = '/dev/ptp0'\ntemp = 'missing'\n[[channel]]\nname = 'a'\nphc.index = 0\n",
+			name: "unknown phc sensor",
+			toml: "[phc]\ndevice = '/dev/ptp0'\nsensor = 'missing'\n[[channel]]\nname = 'a'\nphc.index = 0\n",
 		},
 		{
-			name: "unknown channel temp",
-			toml: "[phc]\ndevice = '/dev/ptp0'\n[[channel]]\nname = 'a'\nphc.index = 0\ntemp = 'missing'\n",
+			name: "unknown channel sensor",
+			toml: "[phc]\ndevice = '/dev/ptp0'\n[[channel]]\nname = 'a'\nphc.index = 0\nsensor = 'missing'\n",
 		},
 		{
 			name: "duplicate serial device",

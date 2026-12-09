@@ -66,7 +66,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 		return errors.New("system clock is not synchronized")
 	}
 
-	temps, err := newTempSampler(cfg.Temp)
+	sensors, err := newSensorSampler(cfg.Sensor)
 	if err != nil {
 		return err
 	}
@@ -112,14 +112,14 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 
 	ver, _ := cmd.Version()
 	startTime := time.Now().UTC()
-	meta := buildMetadata(ver, startTime, instance, rf.run, cfg, phcH, recvs)
+	meta := buildMetadata(ver, startTime, instance, rf.run, cfg, phcH, recvs, sensors)
 	if err := rf.writeMeta(meta); err != nil {
 		return fmt.Errorf("write metadata file %s: %w", rf.metaPath, err)
 	}
 	lg.Info("started experiment run", "instance", instance, "run", rf.run, "stream", rf.streamPath, "meta", rf.metaPath)
 
 	hub := newStreamHub(cfg.HTTP.historyCap())
-	status := newRunStatus(meta, rf.streamPath, rf.metaPath, ntpState, temps, hub)
+	status := newRunStatus(meta, rf.streamPath, rf.metaPath, ntpState, sensors, hub)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -136,7 +136,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}
 
 	onWarn := status.addWarning
-	temps.start(runCtx, lg, &wg, onWarn)
+	sensorCh := sensors.start(runCtx, lg, &wg, onWarn)
 	for _, r := range recvs {
 		if r != nil {
 			r.start(runCtx, lg, &wg, status, onWarn)
@@ -149,21 +149,28 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 
 	evCh := phcH.startReader(runCtx, lg, &wg)
 	tracker := newPulseTracker()
-	for ev := range evCh {
-		if ev.pulse != nil {
-			handlePulse(lg, cfg.PHC.Temp, *ev.pulse, tracker, recvs, temps, rf, hub, status, onWarn)
-		}
-		if fc := ev.freqChange; fc != nil {
-			msg := fmt.Sprintf("PHC frequency adjustment changed from %.3f ppb to %.3f ppb", fc.prev, fc.cur)
-			lg.Warn(msg, "prevPPB", fc.prev, "curPPB", fc.cur)
-			status.recordFreqChange(fc.cur)
-			onWarn(msg)
+	for {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				return nil
+			}
+			if ev.pulse != nil {
+				handlePulse(lg, *ev.pulse, tracker, recvs, rf, hub, status, onWarn)
+			}
+			if fc := ev.freqChange; fc != nil {
+				msg := fmt.Sprintf("PHC frequency adjustment changed from %.3f ppb to %.3f ppb", fc.prev, fc.cur)
+				lg.Warn(msg, "prevPPB", fc.prev, "curPPB", fc.cur)
+				status.recordFreqChange(fc.cur)
+				onWarn(msg)
+			}
+		case rec := <-sensorCh:
+			writeRecord(lg, rec, rf, hub)
 		}
 	}
-	return nil
 }
 
-func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg *Config, phcH *phcHandle, recvs []*chanReceiver) *Metadata {
+func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg *Config, phcH *phcHandle, recvs []*chanReceiver, sensors *sensorSampler) *Metadata {
 	chans := make([]ChanMetadata, len(phcH.chans))
 	for i := range phcH.chans {
 		rc := &phcH.chans[i]
@@ -173,7 +180,7 @@ func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg
 			PHCIndex:   rc.index,
 			Edges:      rc.edges,
 			Oscillator: cc.Oscillator,
-			Temp:       rc.temp,
+			Sensor:     cc.Sensor,
 		}
 		if rc.hasPin {
 			pin := rc.pin
@@ -193,13 +200,6 @@ func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg
 		}
 		chans[i] = ci
 	}
-	var tempMeta []TempMetadata
-	if len(cfg.Temp) > 0 {
-		tempMeta = make([]TempMetadata, len(cfg.Temp))
-		for i, t := range cfg.Temp {
-			tempMeta[i] = TempMetadata{Name: t.Name, Path: t.Path}
-		}
-	}
 	return &Metadata{
 		Version:   ver,
 		StartTime: start,
@@ -212,20 +212,18 @@ func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg
 			ExttsChans: phcH.clk.ExttsChanCount(),
 			Pins:       phcH.clk.PinCount(),
 			FreqOffset: phcH.initFreq,
-			Temp:       cfg.PHC.Temp,
+			Sensor:     cfg.PHC.Sensor,
 		},
 		Channels: chans,
-		Temp:     tempMeta,
+		Sensors:  sensors.metadata(),
 	}
 }
 
 func handlePulse(
 	lg *slog.Logger,
-	phcTemp string,
 	p rawPulse,
 	tracker *pulseTracker,
 	recvs []*chanReceiver,
-	temps *tempSampler,
 	rf *runFiles,
 	hub *streamHub,
 	status *runStatus,
@@ -235,8 +233,6 @@ func handlePulse(
 		Chan:      p.ch.name,
 		Timestamp: p.timestamp,
 		TRead:     p.tRead,
-		Temp:      temps.reading(p.ch.temp, p.tRead),
-		RefTemp:   temps.reading(phcTemp, p.tRead),
 	}
 	var prec time.Duration
 	recv := recvs[p.ch.cfgIndex]
@@ -256,16 +252,21 @@ func handlePulse(
 			}
 		}
 	}
+	writeRecord(lg, rec, rf, hub)
+	status.recordPulse(rec, recv != nil, prec, tracker.hasScale, tracker.scale)
+}
+
+// writeRecord writes a pulse or sensor record to the file and to the HTTP clients.
+func writeRecord(lg *slog.Logger, rec any, rf *runFiles, hub *streamHub) {
 	line, err := marshalRecord(rec)
 	if err != nil {
-		lg.Error("failed to marshal pulse record", "err", err)
+		lg.Error("failed to marshal record", "err", err)
 		return
 	}
 	if err := rf.writeLine(line); err != nil {
-		lg.Error("failed to write pulse record", "path", rf.streamPath, "err", err)
+		lg.Error("failed to write record", "path", rf.streamPath, "err", err)
 	}
 	hub.publish(line)
-	status.recordPulse(rec, recv != nil, prec, tracker.hasScale, tracker.scale)
 }
 
 func monitorNTP(ctx context.Context, lg *slog.Logger, status *runStatus, onWarn func(string)) {

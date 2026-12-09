@@ -69,8 +69,11 @@ logger side by side, and merging the three afterwards by read time.
 
 ### The stream
 
-One kind of record, with no type field, following clock-model's phase
-data format so that its tools read the stream as it is:
+Two kinds of record, told apart by their fields and not by a type
+field.
+
+A pulse record follows clock-model's phase data format, so that its
+tools read those records as they are:
 
 - `chan`: the channel's name.
 - `timestamp`: the PHC timestamp as a string of decimal seconds, not
@@ -87,11 +90,12 @@ data format so that its tools read the stream as it is:
   pulses.
 - `qErr`: nanoseconds, with the sign of `TimeMsg.PulseOffset`; present
   when the channel has a receiver and a message matched the pulse.
-- `temp`: the temperature of the channel's oscillator, a number in
-  degrees Celsius; present when the channel has a temperature source.
-- `refTemp`: the temperature of the PHC's clock, the reference that
-  every `timestamp` is measured against, in the same form; present when
-  the PHC has a temperature source.
+
+A sensor record is a reading of a sensor:
+
+- `sensor`: the sensor's name.
+- `temp`: the temperature, a number in degrees Celsius.
+- `tRead`: the system time at which the sensor was read.
 
 ### qErr
 
@@ -129,19 +133,30 @@ A channel may have a GNSS receiver, reached in one of two ways.
   time-pulse message itself; one without does not, and the receiver is
   then configured beforehand with `satpulsetool gps`.
 
-### Temperature
+### Sensors
 
-- Temperature sources are named and given by path.
-- A source belongs to an oscillator. It is attached to the PHC when the
-  PHC's own clock is that oscillator, and to a channel when the channel
-  is that oscillator's signal.
+- Sensors are named and given by path. A sensor is typically named for
+  what it measures.
+- A sensor is read on its own, once a second, and each reading is a
+  record of its own. Nothing about a sensor is put in a pulse record.
+- The PHC and each channel may name one sensor, its preferred one: the
+  sensor to show against that clock. The PHC names the sensor of its
+  own clock's oscillator, and a channel the sensor of the oscillator
+  whose signal it is. A sensor that nothing names is still read.
+- Only temperature is read for now. The metadata says what each sensor
+  measures, so that pressure or humidity can be added.
 
 ### The metadata
 
 Constant metadata of the run, separate from the stream: the PHC, the
-configured channels, the temperature sources, and for each receiver
-that `satpulselab` configured, its `ReceiverInfo` and its configuration
-as applied. A receiver read through a proxy has no `ReceiverInfo`.
+configured channels, the sensors, and for each receiver that
+`satpulselab` configured, its `ReceiverInfo` and its configuration as
+read back from it. A receiver read through a proxy has no
+`ReceiverInfo`. For each sensor it gives the path, the kernel's name
+for the device, and what it measures.
+
+There are JSON schemas for the configuration file, a record and the
+metadata.
 
 ### Delivery
 
@@ -226,8 +241,7 @@ choice that fits the rest of the repository, and say which it took.
 - How the metadata is stored on disk. A sidecar JSON file beside the
   `.jsonl` file is the leaning (named as metadata, not `.init.`).
 - How much earlier data is kept in memory for HTTP clients.
-- Whether a temperature is read for each pulse or sampled on its own
-  and the last value attached, and what exactly a source's path names.
+- What exactly a sensor's path names.
 - Where warnings go beyond the log.
 - At startup with an unsynchronized system clock: wait or refuse. What
   to do when synchronization is lost during a run.
@@ -243,7 +257,7 @@ A sketch of a configuration, to show the intent:
 ```toml
 [phc]
 device = "/dev/ptp_mctc"       # or interface = "enp1s0"
-temp = "tcxo"                  # the PHC's clock is the TCXO
+sensor = "tcxo"                # the PHC's clock is the TCXO
 
 [[channel]]
 name = "f9t"
@@ -257,7 +271,7 @@ name = "rb"
 phc.index = 17
 oscillator = true
 
-[[temp]]
+[[sensor]]
 name = "tcxo"
 path = "/sys/bus/iio/devices/iio:device0"
 

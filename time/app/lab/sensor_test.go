@@ -1,6 +1,8 @@
 package lab
 
 import (
+	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -84,32 +86,74 @@ func TestTempReaders(t *testing.T) {
 	}
 }
 
-func TestTempSamplerReading(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "t1")
-	if err := os.WriteFile(f, []byte("25000\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+func TestSensorSampler(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "iio:device0")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("Mkdir: %v", err)
 	}
-	ts, err := newTempSampler([]TempConfig{{Name: "tcxo", Path: f}})
+	for name, content := range map[string]string{"in_temp_input": "25000\n", "name": "tmp117\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+	}
+	ss, err := newSensorSampler([]SensorConfig{{Name: "tcxo", Path: dir}})
 	if err != nil {
-		t.Fatalf("newTempSampler: %v", err)
+		t.Fatalf("newSensorSampler: %v", err)
 	}
-	now := time.Now().UTC()
-	v := 25.0
+	expectMeta := []SensorMetadata{{Name: "tcxo", Path: dir, Device: "tmp117", Measure: []string{"temp"}}}
+	if got := ss.metadata(); !reflect.DeepEqual(got, expectMeta) {
+		t.Errorf("got  %+v\nwant %+v", got, expectMeta)
+	}
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	recs := ss.sampleAll(lg, nil)
+	for i := range recs {
+		recs[i].TRead = time.Time{}
+	}
+	expect := []SensorRecord{{Sensor: "tcxo", Temp: 25}}
+	if !reflect.DeepEqual(recs, expect) {
+		t.Errorf("got  %+v\nwant %+v", recs, expect)
+	}
+	// A sensor that cannot be read gives no record.
+	if err := os.Remove(filepath.Join(dir, "in_temp_input")); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if recs := ss.sampleAll(lg, nil); len(recs) != 0 {
+		t.Errorf("got %+v, want no records", recs)
+	}
+}
+
+func TestSensorDevice(t *testing.T) {
+	dir := t.TempDir()
+	write := func(sub, name, content string) string {
+		d := filepath.Join(dir, sub)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		p := filepath.Join(d, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		return p
+	}
+	write("iio", "name", "tmp117\n")
+	hwmonInput := write("hwmon", "temp1_input", "30000\n")
+	write("hwmon", "name", "amc6821\n")
+	write("thermal", "type", "cpu-thermal\n")
+	write("bare", "temp", "30000\n")
 	tests := []struct {
 		name   string
-		source string
-		now    time.Time
-		expect *float64
+		path   string
+		expect string
 	}{
-		{name: "fresh", source: "tcxo", now: now, expect: &v},
-		{name: "no source", source: "", now: now},
-		{name: "stale", source: "tcxo", now: now.Add(tempStaleAge + time.Second)},
+		{name: "IIO directory", path: filepath.Join(dir, "iio"), expect: "tmp117"},
+		{name: "file in hwmon directory", path: hwmonInput, expect: "amc6821"},
+		{name: "thermal zone", path: filepath.Join(dir, "thermal"), expect: "cpu-thermal"},
+		{name: "no name", path: filepath.Join(dir, "bare"), expect: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ts.reading(tc.source, tc.now)
-			if !reflect.DeepEqual(got, tc.expect) {
-				t.Errorf("got  %v\nwant %v", got, tc.expect)
+			if got := sensorDevice(tc.path); got != tc.expect {
+				t.Errorf("got %q, want %q", got, tc.expect)
 			}
 		})
 	}
