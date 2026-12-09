@@ -232,7 +232,7 @@
           "type": "string"
         },
         "history": {
-          "description": "Number of records kept in memory for clients that connect during a run",
+          "description": "How many seconds of records are kept in memory for clients that connect during a run",
           "type": "integer",
           "minimum": 0,
           "default": 86400

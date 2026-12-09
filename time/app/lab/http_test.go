@@ -2,8 +2,11 @@ package lab
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,45 +19,6 @@ import (
 	"github.com/jclark/satpulse/gps/lib/ntptime"
 )
 
-func TestStreamHubHistoryAndLive(t *testing.T) {
-	hub := newStreamHub(3)
-	hub.publish([]byte("{\"n\":1}\n"))
-	hub.publish([]byte("{\"n\":2}\n"))
-	hub.publish([]byte("{\"n\":3}\n"))
-	hub.publish([]byte("{\"n\":4}\n")) // overwrites n=1
-
-	hist, ch, unsub := hub.subscribe(-1)
-	defer unsub()
-	if len(hist) != 3 {
-		t.Fatalf("hist len = %d, want 3", len(hist))
-	}
-	want := []string{"{\"n\":2}\n", "{\"n\":3}\n", "{\"n\":4}\n"}
-	for i, w := range want {
-		if string(hist[i]) != w {
-			t.Errorf("hist[%d] = %q, want %q", i, hist[i], w)
-		}
-	}
-
-	hub.publish([]byte("{\"n\":5}\n"))
-	got := <-ch
-	if string(got) != "{\"n\":5}\n" {
-		t.Errorf("live = %q, want n=5", got)
-	}
-
-	// Limited history request
-	hist1, _, unsub1 := hub.subscribe(1)
-	defer unsub1()
-	if len(hist1) != 1 || string(hist1[0]) != "{\"n\":5}\n" {
-		t.Errorf("hist1 = %q, want [n=5]", hist1)
-	}
-	// Zero history request
-	hist0, _, unsub0 := hub.subscribe(0)
-	defer unsub0()
-	if len(hist0) != 0 {
-		t.Errorf("hist0 len = %d, want 0", len(hist0))
-	}
-}
-
 func TestHTTPEndpoints(t *testing.T) {
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	meta := &Metadata{
@@ -66,15 +30,15 @@ func TestHTTPEndpoints(t *testing.T) {
 		Channels:  []ChanMetadata{{Name: "f9t", PHCIndex: 7}},
 	}
 	metaJSON, _ := json.MarshalIndent(meta, "", "  ")
-	hub := newStreamHub(10)
-	status := newRunStatus(meta, "/tmp/mctc.1.jsonl", "/tmp/mctc.1.meta.json", &ntptime.State{Synchronized: true}, nil, hub)
+	store := newRecordStore(blockSize, time.Hour)
+	status := newRunStatus(meta, "/tmp/mctc.1.jsonl.gz", "/tmp/mctc.1.meta.json", &ntptime.State{Synchronized: true}, nil, store)
 	status.addWarning("test warning")
 
-	hub.publish([]byte("{\"chan\":\"f9t\",\"timestamp\":\"1.000000000\"}\n"))
+	store.add([]byte("{\"chan\":\"f9t\",\"timestamp\":\"1.000000000\"}\n"), time.Now())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, hub))
+	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, store))
 	defer srv.Close()
 
 	// GET /meta
@@ -132,7 +96,7 @@ func TestHTTPEndpoints(t *testing.T) {
 	if !strings.Contains(sc.Text(), `"timestamp":"1.000000000"`) {
 		t.Errorf("history line = %q", sc.Text())
 	}
-	hub.publish([]byte("{\"chan\":\"f9t\",\"timestamp\":\"2.000000000\"}\n"))
+	store.add([]byte("{\"chan\":\"f9t\",\"timestamp\":\"2.000000000\"}\n"), time.Now())
 	if !sc.Scan() {
 		t.Fatalf("expected live line from /stream: %v", sc.Err())
 	}
@@ -142,20 +106,20 @@ func TestHTTPEndpoints(t *testing.T) {
 	streamCancel()
 }
 
-func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *streamHub) {
+func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *recordStore) {
 	t.Helper()
 	metaJSON, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal metadata: %v", err)
 	}
-	hub := newStreamHub(10)
-	status := newRunStatus(meta, "/tmp/mctc.7.jsonl", "/tmp/mctc.7.meta.json", &ntptime.State{Synchronized: true}, nil, hub)
+	store := newRecordStore(blockSize, time.Hour)
+	status := newRunStatus(meta, "/tmp/mctc.7.jsonl.gz", "/tmp/mctc.7.meta.json", &ntptime.State{Synchronized: true}, nil, store)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, hub))
+	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, store))
 	t.Cleanup(srv.Close)
-	return srv, hub
+	return srv, store
 }
 
 func httpGetBody(t *testing.T, url string) string {
@@ -230,8 +194,8 @@ func TestStreamRun(t *testing.T) {
 		{name: "unparsable run", query: "?run=x", expectStatus: http.StatusBadRequest},
 		{name: "current run with invalid history", query: "?run=7&history=x", expectStatus: http.StatusBadRequest},
 	}
-	srv, hub := newTestServer(t, &Metadata{Instance: "mctc", Run: 7})
-	hub.publish([]byte(line + "\n"))
+	srv, store := newTestServer(t, &Metadata{Instance: "mctc", Run: 7})
+	store.add([]byte(line+"\n"), time.Now())
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -260,6 +224,85 @@ func TestStreamRun(t *testing.T) {
 			}
 			if sc.Text() != tc.expectLine {
 				t.Errorf("got  %s\nwant %s", sc.Text(), tc.expectLine)
+			}
+		})
+	}
+}
+
+func TestStreamEncoding(t *testing.T) {
+	tests := []struct {
+		name           string
+		acceptEncoding string
+		expectEncoding string
+	}{
+		{name: "gzip", acceptEncoding: "gzip", expectEncoding: "gzip"},
+		{name: "gzip among others", acceptEncoding: "br;q=1.0, gzip;q=0.8", expectEncoding: "gzip"},
+		{name: "identity", acceptEncoding: "identity"},
+		{name: "gzip refused", acceptEncoding: "gzip;q=0"},
+	}
+	line := func(i int) []byte {
+		return fmt.Appendf(nil, "{\"chan\":\"f9t\",\"timestamp\":\"%d.000000000\"}\n", i)
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Blocks of a few lines, so that the history has several blocks and a partly filled one.
+			store := newRecordStore(100, time.Hour)
+			meta := &Metadata{Instance: "mctc", Run: 7}
+			status := newRunStatus(meta, "", "", nil, nil, store)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+			srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, nil, status, store))
+			defer srv.Close()
+			var history, live []byte
+			for i := range 10 {
+				history = append(history, line(i)...)
+				store.add(line(i), time.Now())
+			}
+			if _, blocks, _ := store.stats(); blocks < 2 {
+				t.Fatalf("history has %d blocks, want several", blocks)
+			}
+			req, err := http.NewRequest("GET", srv.URL+"/stream", nil)
+			if err != nil {
+				t.Fatalf("NewRequest: %v", err)
+			}
+			// Setting the header stops the client from decompressing the response itself.
+			req.Header.Set("Accept-Encoding", tc.acceptEncoding)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET: %v", err)
+			}
+			defer resp.Body.Close()
+			if got := resp.Header.Get("Content-Encoding"); got != tc.expectEncoding {
+				t.Fatalf("got Content-Encoding %q, want %q", got, tc.expectEncoding)
+			}
+			body := io.Reader(resp.Body)
+			if tc.expectEncoding == "gzip" {
+				gr, err := gzip.NewReader(resp.Body)
+				if err != nil {
+					t.Fatalf("gzip.NewReader: %v", err)
+				}
+				// The response is a single gzip stream, not a series of members.
+				gr.Multistream(false)
+				body = gr
+			}
+			for i := 10; i < 13; i++ {
+				live = append(live, line(i)...)
+				store.add(line(i), time.Now())
+			}
+			expect := append(history, live...)
+			got := make([]byte, len(expect))
+			if _, err := io.ReadFull(body, got); err != nil {
+				t.Fatalf("read stream: %v", err)
+			}
+			if !bytes.Equal(got, expect) {
+				t.Errorf("got  %q\nwant %q", got, expect)
+			}
+			// When the server stops, the stream ends cleanly, with a valid checksum for a gzip stream.
+			cancel()
+			rest, err := io.ReadAll(body)
+			if err != nil || len(rest) != 0 {
+				t.Errorf("end of stream: got %q, err %v", rest, err)
 			}
 		})
 	}

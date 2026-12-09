@@ -87,8 +87,8 @@ name = "exp1"
 	if got := cfg.instanceName("/etc/satpulselab.d/other.toml"); got != "exp1" {
 		t.Errorf("instanceName = %q, want exp1", got)
 	}
-	if got := cfg.HTTP.historyCap(); got != 1000 {
-		t.Errorf("historyCap = %d, want 1000", got)
+	if got := cfg.HTTP.history(); got != 1000*time.Second {
+		t.Errorf("history = %v, want 1000s", got)
 	}
 
 	tgt, err := cfg.Channel[0].GPS.target()

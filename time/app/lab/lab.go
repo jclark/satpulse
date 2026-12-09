@@ -118,19 +118,19 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}
 	lg.Info("started experiment run", "instance", instance, "run", rf.run, "stream", rf.streamPath, "meta", rf.metaPath)
 
-	hub := newStreamHub(cfg.HTTP.historyCap())
-	status := newRunStatus(meta, rf.streamPath, rf.metaPath, ntpState, sensors, hub)
+	store := newRecordStore(blockSize, cfg.HTTP.history())
+	status := newRunStatus(meta, rf.streamPath, rf.metaPath, ntpState, sensors, store)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
-		hub.close()
+		store.close()
 		wg.Wait()
 	}()
 
 	if cfg.HTTP.Listen != "" {
-		if _, err := startHTTP(runCtx, lg, &wg, cfg.HTTP, meta, status, hub); err != nil {
+		if _, err := startHTTP(runCtx, lg, &wg, cfg.HTTP, meta, status, store); err != nil {
 			return err
 		}
 	}
@@ -153,10 +153,11 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 		select {
 		case ev, ok := <-evCh:
 			if !ok {
+				writeBlock(lg, store.finish(time.Now()), rf)
 				return nil
 			}
 			if ev.pulse != nil {
-				handlePulse(lg, *ev.pulse, tracker, recvs, rf, hub, status, onWarn)
+				handlePulse(lg, *ev.pulse, tracker, recvs, rf, store, status, onWarn)
 			}
 			if fc := ev.freqChange; fc != nil {
 				msg := fmt.Sprintf("PHC frequency adjustment changed from %.3f ppb to %.3f ppb", fc.prev, fc.cur)
@@ -165,7 +166,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 				onWarn(msg)
 			}
 		case rec := <-sensorCh:
-			writeRecord(lg, rec, rf, hub)
+			writeRecord(lg, rec, rf, store)
 		}
 	}
 }
@@ -225,7 +226,7 @@ func handlePulse(
 	tracker *pulseTracker,
 	recvs []*chanReceiver,
 	rf *runFiles,
-	hub *streamHub,
+	store *recordStore,
 	status *runStatus,
 	onWarn func(string),
 ) {
@@ -252,21 +253,28 @@ func handlePulse(
 			}
 		}
 	}
-	writeRecord(lg, rec, rf, hub)
+	writeRecord(lg, rec, rf, store)
 	status.recordPulse(rec, recv != nil, prec, tracker.hasScale, tracker.scale)
 }
 
-// writeRecord writes a pulse or sensor record to the file and to the HTTP clients.
-func writeRecord(lg *slog.Logger, rec any, rf *runFiles, hub *streamHub) {
+// writeRecord adds a pulse or sensor record to the stream, which gives it to
+// the HTTP clients, and writes the block to the file if that completes one.
+func writeRecord(lg *slog.Logger, rec any, rf *runFiles, store *recordStore) {
 	line, err := marshalRecord(rec)
 	if err != nil {
 		lg.Error("failed to marshal record", "err", err)
 		return
 	}
-	if err := rf.writeLine(line); err != nil {
-		lg.Error("failed to write record", "path", rf.streamPath, "err", err)
+	writeBlock(lg, store.add(line, time.Now()), rf)
+}
+
+func writeBlock(lg *slog.Logger, b *block, rf *runFiles) {
+	if b == nil {
+		return
 	}
-	hub.publish(line)
+	if err := rf.writeBlock(b); err != nil {
+		lg.Error("failed to write records", "path", rf.streamPath, "err", err)
+	}
 }
 
 func monitorNTP(ctx context.Context, lg *slog.Logger, status *runStatus, onWarn func(string)) {

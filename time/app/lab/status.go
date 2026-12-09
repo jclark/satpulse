@@ -76,8 +76,8 @@ type StatusSnapshot struct {
 	StreamPath    string          `json:"streamPath"`
 	MetaPath      string          `json:"metaPath"`
 	StreamClients int             `json:"streamClients"`
-	HistoryLen    int             `json:"historyLen"`
-	HistoryCap    int             `json:"historyCap"`
+	HistoryBlocks int             `json:"historyBlocks"`
+	HistoryBytes  int             `json:"historyBytes"`
 	NTP           NTPStatus       `json:"ntp"`
 	PHC           PHCStatus       `json:"phc"`
 	Channels      []ChannelStatus `json:"channels"`
@@ -96,10 +96,10 @@ type runStatus struct {
 	chanByName map[string]int
 	warnings   []WarningEntry
 	sensors    *sensorSampler
-	hub        *streamHub
+	store      *recordStore
 }
 
-func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime.State, sensors *sensorSampler, hub *streamHub) *runStatus {
+func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime.State, sensors *sensorSampler, store *recordStore) *runStatus {
 	rs := &runStatus{
 		meta:       meta,
 		streamPath: streamPath,
@@ -112,7 +112,7 @@ func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime
 		chans:      make([]ChannelStatus, len(meta.Channels)),
 		chanByName: make(map[string]int, len(meta.Channels)),
 		sensors:    sensors,
-		hub:        hub,
+		store:      store,
 	}
 	if ntpState != nil {
 		rs.ntp = ntpStatusFrom(ntpState, time.Now().UTC())
@@ -255,8 +255,8 @@ func (rs *runStatus) snapshot() StatusSnapshot {
 		Warnings:      warnings,
 	}
 	rs.mu.RUnlock()
-	if rs.hub != nil {
-		snap.StreamClients, snap.HistoryLen, snap.HistoryCap = rs.hub.stats()
+	if rs.store != nil {
+		snap.StreamClients, snap.HistoryBlocks, snap.HistoryBytes = rs.store.stats()
 	}
 	if rs.sensors != nil {
 		snap.Sensors = rs.sensors.snapshots()

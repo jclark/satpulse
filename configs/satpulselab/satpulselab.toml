@@ -43,6 +43,11 @@ phc.index = 0
 
 [http]
 #listen = ":8080"
+# How many seconds of records are kept in memory for clients that connect
+# during a run.
+#history = 86400
 
 [log]
+# Each run writes its records to NAME.N.jsonl.gz and its metadata to
+# NAME.N.meta.json in this directory.
 #dir = "/var/log/satpulselab"

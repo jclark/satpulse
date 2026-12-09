@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +39,8 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	}
 
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-	hub := newStreamHub(10)
-	status := newRunStatus(meta, rf.streamPath, rf.metaPath, &ntptime.State{Synchronized: true}, nil, hub)
+	store := newRecordStore(blockSize, time.Hour)
+	status := newRunStatus(meta, rf.streamPath, rf.metaPath, &ntptime.State{Synchronized: true}, nil, store)
 	qStore := newQErrStore()
 	recvs := []*chanReceiver{
 		{chanName: "f9t", qErr: qStore},
@@ -67,7 +66,7 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 		timestamp: ts0,
 		tRead:     now,
 		pair:      &clockPair{phc: ts0.Add(time.Millisecond), sys: utc1.Add(time.Millisecond), precision: 5 * time.Nanosecond},
-	}, tracker, recvs, rf, hub, status, status.addWarning)
+	}, tracker, recvs, rf, store, status, status.addWarning)
 
 	ts1 := ptime.Unix(1000, 500000100)
 	handlePulse(lg, rawPulse{
@@ -75,15 +74,13 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 		timestamp: ts1,
 		tRead:     now,
 		pair:      &clockPair{phc: ts1.Add(time.Millisecond), sys: utc1.Add(501 * time.Millisecond), precision: 5 * time.Nanosecond},
-	}, tracker, recvs, rf, hub, status, status.addWarning)
+	}, tracker, recvs, rf, store, status, status.addWarning)
 
-	writeRecord(lg, SensorRecord{Sensor: "tcxo", Temp: 28.25, TRead: utc1.Add(250 * time.Millisecond)}, rf, hub)
+	writeRecord(lg, SensorRecord{Sensor: "tcxo", Temp: 28.25, TRead: utc1.Add(250 * time.Millisecond)}, rf, store)
+	writeBlock(lg, store.finish(time.Now()), rf)
 
 	// Verify file contents
-	data, err := os.ReadFile(rf.streamPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readGzipFile(t, rf.streamPath)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) != 3 {
 		t.Fatalf("got %d lines, want 3", len(lines))
@@ -113,7 +110,7 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	if snap.Channels[0].Pulses != 1 || snap.Channels[0].QErrMatched != 1 || snap.Channels[1].Pulses != 1 {
 		t.Errorf("unexpected channel status: %+v", snap.Channels)
 	}
-	if snap.HistoryLen != 3 {
-		t.Errorf("HistoryLen = %d, want 3", snap.HistoryLen)
+	if snap.HistoryBlocks != 1 {
+		t.Errorf("HistoryBlocks = %d, want 1", snap.HistoryBlocks)
 	}
 }

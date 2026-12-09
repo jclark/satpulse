@@ -1,124 +1,32 @@
 package lab
 
 import (
+	"compress/flate"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"html/template"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jclark/satpulse/gps/ptime"
 	"github.com/jclark/satpulse/time/internal/proxy"
-	"github.com/jclark/satpulse/time/lib/circbuf"
 )
 
 const (
 	httpShutdownTimeout = time.Second
 	streamWriteTimeout  = 10 * time.Second
-	streamClientBuf     = 2048
 )
 
-// streamHub holds an in-memory ring buffer of recent JSONL lines and fans out
-// live lines to connected HTTP /stream clients without blocking the publisher.
-type streamHub struct {
-	mu      sync.Mutex
-	closed  bool
-	ring    *circbuf.Buffer[[]byte]
-	clients map[chan []byte]struct{}
-}
-
-func newStreamHub(historyCap int) *streamHub {
-	h := &streamHub{
-		clients: make(map[chan []byte]struct{}),
-	}
-	if historyCap > 0 {
-		h.ring = circbuf.New[[]byte](historyCap)
-	}
-	return h
-}
-
-func (h *streamHub) publish(line []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
-	if h.ring != nil {
-		h.ring.Append(line)
-	}
-	for ch := range h.clients {
-		select {
-		case ch <- line:
-		default:
-			// Slow client fell behind; disconnect it so publishing never blocks.
-			delete(h.clients, ch)
-			close(ch)
-		}
-	}
-}
-
-// subscribe atomically snapshots up to maxHistory buffered lines (negative means all)
-// and registers a live channel that receives every subsequent line with no gaps or duplicates.
-func (h *streamHub) subscribe(maxHistory int) (history [][]byte, ch <-chan []byte, unsub func()) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ring != nil && h.ring.Len() > 0 && maxHistory != 0 {
-		n := h.ring.Len()
-		if maxHistory > 0 && maxHistory < n {
-			n = maxHistory
-		}
-		history = make([][]byte, n)
-		for i := range n {
-			history[i] = h.ring.Last(n - 1 - i)
-		}
-	}
-	c := make(chan []byte, streamClientBuf)
-	if h.closed {
-		close(c)
-		return history, c, func() {}
-	}
-	h.clients[c] = struct{}{}
-	return history, c, func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if _, ok := h.clients[c]; ok {
-			delete(h.clients, c)
-			close(c)
-		}
-	}
-}
-
-func (h *streamHub) close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
-	h.closed = true
-	for ch := range h.clients {
-		delete(h.clients, ch)
-		close(ch)
-	}
-}
-
-func (h *streamHub) stats() (clients, histLen, histCap int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ring != nil {
-		histLen = h.ring.Len()
-		histCap = h.ring.Cap()
-	}
-	return len(h.clients), histLen, histCap
-}
-
-func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTTPConfig, meta *Metadata, status *runStatus, hub *streamHub) (net.Addr, error) {
+func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTTPConfig, meta *Metadata, status *runStatus, store *recordStore) (net.Addr, error) {
 	if cfg.Listen == "" {
 		return nil, nil
 	}
@@ -134,7 +42,7 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 	}
 	metaJSON = append(metaJSON, '\n')
 
-	mux := newHTTPMux(ctx, lg, meta, metaJSON, status, hub)
+	mux := newHTTPMux(ctx, lg, meta, metaJSON, status, store)
 	srv := &http.Server{Handler: mux}
 	wg.Go(func() {
 		lg.Info("HTTP server listening", "addr", ln.Addr().String())
@@ -145,7 +53,7 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 	})
 	wg.Go(func() {
 		<-ctx.Done()
-		hub.close()
+		store.close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -155,7 +63,7 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 	return ln.Addr(), nil
 }
 
-func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON []byte, status *runStatus, hub *streamHub) *http.ServeMux {
+func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON []byte, status *runStatus, store *recordStore) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		handleStatusPage(w, meta, metaJSON, status)
@@ -175,15 +83,16 @@ func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON [
 		w.Write(data)
 	})
 	mux.HandleFunc("GET /stream", func(w http.ResponseWriter, r *http.Request) {
-		handleStream(ctx, lg, w, r, meta.Run, hub)
+		handleStream(ctx, lg, w, r, meta.Run, store)
 	})
 	return mux
 }
 
 // handleStream serves the record stream. A run parameter, as in the link of
 // the status page, makes a client that read the metadata of one run get 404
-// rather than the records of a later run.
-func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r *http.Request, run int, hub *streamHub) {
+// rather than the records of a later run. A history parameter limits the
+// history that precedes the live records to that many seconds.
+func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r *http.Request, run int, store *recordStore) {
 	query := r.URL.Query()
 	if q := query.Get("run"); q != "" {
 		n, err := strconv.Atoi(q)
@@ -196,62 +105,162 @@ func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r
 			return
 		}
 	}
-	maxHist := -1
+	maxAge := time.Duration(-1)
 	if q := query.Get("history"); q != "" {
 		n, err := strconv.Atoi(q)
 		if err != nil || n < 0 {
 			http.Error(w, "invalid history parameter", http.StatusBadRequest)
 			return
 		}
-		maxHist = n
+		maxAge = time.Duration(n) * time.Second
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	rc := http.NewResponseController(w)
-	history, ch, unsub := hub.subscribe(maxHist)
-	defer unsub()
-
-	if !writeLines(lg, w, rc, history...) {
-		return
+	w.Header().Set("Vary", "Accept-Encoding")
+	sw := &streamWriter{w: w, rc: http.NewResponseController(w)}
+	if acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		sw.gzip = true
 	}
-	for {
+	blocks, open, ch, unsub := store.subscribe(maxAge, time.Now())
+	defer unsub()
+	err := sw.writeHistory(blocks, open)
+	for err == nil {
 		select {
-		case <-ctx.Done():
-			return
 		case <-r.Context().Done():
 			return
+		case <-ctx.Done():
+			if err = sw.finish(); err == nil {
+				return
+			}
 		case line, ok := <-ch:
 			if !ok {
-				return
-			}
-			if !writeLines(lg, w, rc, line) {
-				return
+				if err = sw.finish(); err == nil {
+					return
+				}
+			} else {
+				err = sw.writeLine(line)
 			}
 		}
-	}
-}
-
-func writeLines(lg *slog.Logger, w http.ResponseWriter, rc *http.ResponseController, lines ...[]byte) bool {
-	err := rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
-	for _, line := range lines {
-		if err != nil {
-			break
-		}
-		_, err = w.Write(line)
-	}
-	if err == nil {
-		err = rc.Flush()
-	}
-	if err == nil {
-		return true
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		lg.Info("HTTP stream client is not keeping up, disconnecting")
 	} else if !proxy.IsNormalConnClose(err) {
 		lg.Debug("error writing HTTP stream response", "err", err)
 	}
+}
+
+// acceptsGzip reports whether the client accepts a gzip-compressed response.
+func acceptsGzip(r *http.Request) bool {
+	for _, enc := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		name, params, _ := strings.Cut(enc, ";")
+		if strings.TrimSpace(name) == "gzip" && strings.ReplaceAll(params, " ", "") != "q=0" {
+			return true
+		}
+	}
 	return false
+}
+
+// streamWriter writes the record stream to an HTTP client, either as plain
+// lines or as a single gzip stream. In a gzip stream the history blocks are
+// sent as they were compressed, and the lines that follow them are compressed
+// for this client.
+type streamWriter struct {
+	w    http.ResponseWriter
+	rc   *http.ResponseController
+	gzip bool
+	// fw compresses the lines that follow the history blocks. Nothing may be
+	// written to w directly once it has been created.
+	fw   *flate.Writer
+	crc  uint32 // CRC-32 of the records sent so far
+	size uint32 // size of the records sent so far, modulo 2^32
+}
+
+func (sw *streamWriter) writeHistory(blocks []*block, open []byte) error {
+	if sw.gzip {
+		if err := sw.write(gzipHeader); err != nil {
+			return err
+		}
+	}
+	for _, b := range blocks {
+		if err := sw.writeBlock(b); err != nil {
+			return err
+		}
+	}
+	return sw.writeLine(open)
+}
+
+func (sw *streamWriter) writeBlock(b *block) error {
+	if !sw.gzip {
+		if err := sw.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+			return err
+		}
+		return b.inflate(sw.w)
+	}
+	sw.crc = crc32Combine(sw.crc, b.crc, b.size)
+	sw.size += uint32(b.size)
+	return sw.write(b.data)
+}
+
+// writeLine writes lines that are not part of a history block, and makes
+// sure that they reach the client at once.
+func (sw *streamWriter) writeLine(lines []byte) error {
+	if !sw.gzip {
+		if err := sw.write(lines); err != nil {
+			return err
+		}
+		return sw.rc.Flush()
+	}
+	if sw.fw == nil {
+		fw, err := flate.NewWriter(sw.w, flate.BestSpeed)
+		if err != nil {
+			panic(err)
+		}
+		sw.fw = fw
+	}
+	sw.crc = crc32.Update(sw.crc, crc32.IEEETable, lines)
+	sw.size += uint32(len(lines))
+	if err := sw.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+		return err
+	}
+	if _, err := sw.fw.Write(lines); err != nil {
+		return err
+	}
+	if err := sw.fw.Flush(); err != nil {
+		return err
+	}
+	return sw.rc.Flush()
+}
+
+// finish ends the stream, so that a client of a gzip stream sees a complete
+// stream and not a truncated one.
+func (sw *streamWriter) finish() error {
+	if !sw.gzip {
+		return nil
+	}
+	if err := sw.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+		return err
+	}
+	if sw.fw != nil {
+		if err := sw.fw.Close(); err != nil {
+			return err
+		}
+	} else if _, err := sw.w.Write(deflateFinal); err != nil {
+		return err
+	}
+	if _, err := sw.w.Write(appendGzipTrailer(nil, sw.crc, sw.size)); err != nil {
+		return err
+	}
+	return sw.rc.Flush()
+}
+
+func (sw *streamWriter) write(b []byte) error {
+	if err := sw.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+		return err
+	}
+	_, err := sw.w.Write(b)
+	return err
 }
 
 type statusPageData struct {
@@ -344,7 +353,7 @@ nav a { margin-right: 1rem; }
 <tr><th>Started</th><td>{{.Status.StartTime.Format "2006-01-02T15:04:05Z07:00"}} (uptime {{.Uptime}})</td></tr>
 <tr><th>Stream file</th><td><code>{{.Status.StreamPath}}</code></td></tr>
 <tr><th>Metadata file</th><td><code>{{.Status.MetaPath}}</code></td></tr>
-<tr><th>HTTP stream clients</th><td>{{.Status.StreamClients}} (in-memory history: {{.Status.HistoryLen}} / {{.Status.HistoryCap}})</td></tr>
+<tr><th>HTTP stream clients</th><td>{{.Status.StreamClients}} (in-memory history: {{.Status.HistoryBlocks}} blocks, {{.Status.HistoryBytes}} bytes)</td></tr>
 </table>
 
 <h2>System clock &amp; PHC</h2>

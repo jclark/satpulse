@@ -163,6 +163,23 @@ metadata.
 - A local JSONL file and an HTTP interface, both.
 - HTTP carries JSON Lines, not server-sent events, and a page for
   people showing the status and the metadata.
+- Records are collected into blocks of 64 kB, a size and not a length
+  of time, and each block is compressed once, when it is full. The
+  same compressed block goes to the file, is kept in memory for HTTP
+  clients, and is sent to them.
+- The file is gzip, with a member for each block, so it is JSONL to any
+  tool that reads gzip. A block is appended in a single write that is
+  committed to the disk before it returns. The file is therefore a
+  valid gzip file however the program stops, unless power fails during
+  a write. The records of the block being filled are not in the file:
+  they are lost if the program does not stop cleanly, which is
+  accepted.
+- A client that accepts gzip gets the stream as one gzip stream, made
+  of the blocks as they were compressed followed by the live records.
+  Other clients get plain lines.
+- The blocks of the last while are kept in memory for clients that
+  connect during a run: a number of seconds, a day unless configured.
+  A client may ask for fewer seconds.
 - Each instance has its own files, and each start writes new ones and
   never appends: the file name is the instance and a disambiguating
   integer.
@@ -239,8 +256,7 @@ choice that fits the rest of the repository, and say which it took.
   `stream?run=N`, which answers 404 once another run has started.
   `/meta` and `/status` give the metadata and the status as JSON.
 - How the metadata is stored on disk. A sidecar JSON file beside the
-  `.jsonl` file is the leaning (named as metadata, not `.init.`).
-- How much earlier data is kept in memory for HTTP clients.
+  record file is the leaning (named as metadata, not `.init.`).
 - What exactly a sensor's path names.
 - Where warnings go beyond the log.
 - At startup with an unsynchronized system clock: wait or refuse. What

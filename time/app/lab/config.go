@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jclark/satpulse/gps/app/cmd"
 	"github.com/pelletier/go-toml/v2"
@@ -64,8 +65,9 @@ type SensorConfig struct {
 
 // HTTPConfig configures the optional HTTP server.
 type HTTPConfig struct {
-	Listen  string `toml:"listen"`
-	History *int   `toml:"history"`
+	Listen string `toml:"listen"`
+	// History is how many seconds of records are kept in memory for clients.
+	History *int `toml:"history"`
 }
 
 // LogConfig configures output files and logging.
@@ -77,7 +79,7 @@ type LogConfig struct {
 
 const (
 	defaultLogDir      = "/var/log/satpulselab"
-	defaultHTTPHistory = 86400
+	defaultHTTPHistory = 24 * time.Hour
 )
 
 // LoadConfig loads the configuration from the first path that exists.
@@ -224,9 +226,9 @@ func (cfg *Config) instanceName(configPath string) string {
 	return "satpulselab"
 }
 
-func (hc HTTPConfig) historyCap() int {
+func (hc HTTPConfig) history() time.Duration {
 	if hc.History == nil {
 		return defaultHTTPHistory
 	}
-	return *hc.History
+	return time.Duration(*hc.History) * time.Second
 }

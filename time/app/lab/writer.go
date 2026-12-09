@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jclark/satpulse/gps/gpsprot"
@@ -80,17 +81,19 @@ type SensorMetadata struct {
 	Measure []string `json:"measure"`
 }
 
-// runFiles owns the per-run stream JSONL file and sidecar metadata JSON file.
+// runFiles owns the per-run record file and sidecar metadata JSON file. The
+// record file is gzip-compressed JSONL, with a gzip member for each block.
 type runFiles struct {
 	run        int
 	streamPath string
 	metaPath   string
 	streamFile *os.File
+	streamSize int64
 	metaFile   *os.File
 }
 
 const (
-	streamExt = ".jsonl"
+	streamExt = ".jsonl.gz"
 	metaExt   = ".meta.json"
 )
 
@@ -107,7 +110,10 @@ func openRunFiles(dir, instance string) (*runFiles, error) {
 		n := next + i
 		streamPath := filepath.Join(dir, fmt.Sprintf("%s.%d%s", instance, n, streamExt))
 		metaPath := filepath.Join(dir, fmt.Sprintf("%s.%d%s", instance, n, metaExt))
-		sf, err := os.OpenFile(streamPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		// O_DSYNC makes the write of a block return only when the block is on
+		// the disk, so that the file ends with a whole block after a power failure
+		// unless the power fails during a write.
+		sf, err := os.OpenFile(streamPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND|syscall.O_DSYNC, 0o644)
 		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				continue
@@ -123,6 +129,11 @@ func openRunFiles(dir, instance string) (*runFiles, error) {
 			}
 			return nil, err
 		}
+		if err := syncDir(dir); err != nil {
+			sf.Close()
+			mf.Close()
+			return nil, err
+		}
 		return &runFiles{
 			run:        n,
 			streamPath: streamPath,
@@ -132,6 +143,16 @@ func openRunFiles(dir, instance string) (*runFiles, error) {
 		}, nil
 	}
 	return nil, fmt.Errorf("could not allocate unique run files for %q in %s", instance, dir)
+}
+
+// syncDir makes the names of the files created in dir survive a power failure.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	return errors.Join(err, d.Close())
 }
 
 func nextRunNumber(dir, instance string) (int, error) {
@@ -173,6 +194,9 @@ func (rf *runFiles) writeMeta(meta *Metadata) error {
 	}
 	data = append(data, '\n')
 	_, writeErr := rf.metaFile.Write(data)
+	if writeErr == nil {
+		writeErr = rf.metaFile.Sync()
+	}
 	closeErr := rf.metaFile.Close()
 	rf.metaFile = nil
 	if writeErr != nil {
@@ -181,9 +205,19 @@ func (rf *runFiles) writeMeta(meta *Metadata) error {
 	return closeErr
 }
 
-func (rf *runFiles) writeLine(line []byte) error {
-	_, err := rf.streamFile.Write(line)
-	return err
+// writeBlock appends a block to the record file as a gzip member, in a single
+// write. If the write fails part of the way, for example because the disk is
+// full, the file is cut back, so that it stays a valid gzip file.
+func (rf *runFiles) writeBlock(b *block) error {
+	n, err := rf.streamFile.Write(b.member())
+	if err != nil {
+		if n > 0 {
+			err = errors.Join(err, rf.streamFile.Truncate(rf.streamSize))
+		}
+		return err
+	}
+	rf.streamSize += int64(n)
+	return nil
 }
 
 func (rf *runFiles) close() error {
