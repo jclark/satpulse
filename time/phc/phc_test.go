@@ -85,4 +85,7 @@ func TestExttsMaskSingle(t *testing.T) {
 	if err := clk.ExttsMaskSingle(0); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
+	if err := clk.ExttsMask([]uint32{0, 1, 2}); err != nil {
+		t.Errorf("unexpected error from ExttsMask: %v", err)
+	}
 }

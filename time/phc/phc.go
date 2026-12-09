@@ -183,6 +183,14 @@ func (clk *Clock) exttsRequest(fd int, req *unix.PtpExttsRequest) error {
 // timestamps from every enabled channel. Any failure once the mask has been
 // cleared is an error, since the queue would otherwise receive no timestamps.
 func (clk *Clock) ExttsMaskSingle(chanIndex uint32) error {
+	return clk.ExttsMask([]uint32{chanIndex})
+}
+
+// ExttsMask sets the event mask of clk so that only timestamps from the
+// given channel indices enter its event queue. If the kernel does not support
+// event masks, it does nothing, and ReadExtts returns timestamps from every
+// enabled channel.
+func (clk *Clock) ExttsMask(chanIndices []uint32) error {
 	err := ioctlPtpMaskClearAll(clk.fd)
 	if errors.Is(err, unix.ENOTTY) {
 		return nil
@@ -190,7 +198,12 @@ func (clk *Clock) ExttsMaskSingle(chanIndex uint32) error {
 	if err != nil {
 		return clk.wrapErr(err, "ioctl(PTP_MASK_CLEAR_ALL)")
 	}
-	return clk.wrapErr(ioctlPtpMaskEnSingle(clk.fd, chanIndex), "ioctl(PTP_MASK_EN_SINGLE)")
+	for _, idx := range chanIndices {
+		if err := ioctlPtpMaskEnSingle(clk.fd, idx); err != nil {
+			return clk.wrapErr(err, "ioctl(PTP_MASK_EN_SINGLE)")
+		}
+	}
+	return nil
 }
 
 func (clk *Clock) ExttsChanCount() int {

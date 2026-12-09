@@ -73,6 +73,10 @@ func (clk *Clock) ExttsMaskSingle(chanIndex uint32) error {
 	panic(ErrNotSupported)
 }
 
+func (clk *Clock) ExttsMask(chanIndices []uint32) error {
+	panic(ErrNotSupported)
+}
+
 func (clk *Clock) ExttsChanCount() int {
 	panic(ErrNotSupported)
 }
