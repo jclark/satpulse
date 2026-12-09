@@ -1,0 +1,285 @@
+# satpulselab: pulse capture for timing experiments
+
+## Purpose
+
+`satpulselab` is a new program, beside `satpulsed` and `satpulsetool`,
+that collects the data of a timing experiment: the pulses on several
+external timestamp channels of one PTP hardware clock (PHC), the
+quantization error (`qErr`) that paired GNSS receivers report for their
+pulses, and temperatures. It writes one stream of JSON Lines records, to
+a file and over HTTP.
+
+It only collects. Analysis and visualization are separate programs that
+read the JSONL from the file or over HTTP, for example the tools of
+[clock-model](https://github.com/jclark/clock-model) or a web
+application.
+
+The hardware it was conceived for is a multi-channel timestamping clock
+(MCTC): a PHC in an FPGA with no network interface, some twenty
+timestamp channels that all capture one free-running counter, and a
+hardware cross-timestamp against the system clock. Used with such a
+clock, `satpulselab` makes a multi-channel time interval counter into a
+logging instrument. It is not specific to that clock.
+
+Today the same data is gathered by running `satpulsetool sdp -i -j` or a
+time interval counter logger, a `satpulsed` event log and a temperature
+logger side by side, and merging the three afterwards by read time.
+`satpulselab` does the merge as the data arrives.
+
+## Decided
+
+### The program
+
+- A foreground program configured by a TOML file, in the manner of
+  `satpulsed`, not of `satpulsewb`: no session, no token, no browser.
+  It can be run by hand or under systemd through a template unit whose
+  instance identifies the config file. It is not restarted
+  automatically.
+- One run is one experiment, in a single era. Every start is a new
+  experiment, including a stop and a start of the same instance.
+- It builds directly on `time/phc` and the `gps/` packages. It does not
+  use `time/internal/phcsync`, `time/internal/timemsg` or
+  `time/internal/ts`: those serve a clock that is being set and
+  disciplined, which this is not.
+
+### The PHC
+
+- Any Linux PHC: one named by device path, or the PHC of a network
+  interface, with pins where the PHC has them. Other timestampers (a
+  TAPR TICC) are a possible later backend.
+- A channel is an external timestamp channel of that PHC, with a
+  required name.
+- A channel may be marked as an oscillator: its signal is a divided
+  oscillator, not a time pulse, so its phase is arbitrary and its
+  frequency is what matters. The mark goes in the metadata, for
+  programs that display the data.
+- Nothing may adjust the PHC during a run: a PHC's timestamps follow
+  its steps and its frequency adjustments. (This holds for the MCTC as
+  well, whose driver keeps the clock's time in software over the
+  counter.) `satpulselab` assumes it, watches for a step and for a
+  change of the frequency adjustment, and warns.
+- A PHC that can only timestamp both edges gives a record for each
+  edge.
+
+### The system clock
+
+- A synchronized system clock is required, unlike `satpulsed`: `tRead`,
+  `tPulse` and the matching of `qErr` rest on it. It is checked from
+  the kernel's NTP state.
+
+### The stream
+
+One kind of record, with no type field, following clock-model's phase
+data format so that its tools read the stream as it is:
+
+- `chan`: the channel's name.
+- `timestamp`: the PHC timestamp as a string of decimal seconds, not
+  zeroed to the start of the run. The PHC interface gives whole
+  nanoseconds today; the string takes more digits without a change of
+  format.
+- `tRead`: the system time at which the event was read.
+- `tPulse`: the estimated system time of the pulse. A system/PHC pair
+  is read immediately after each timestamp event, by the most precise
+  method the PHC offers. The PHC time from the pulse to that reading,
+  scaled by the relative frequency of the two clocks, is subtracted
+  from the system time of the pair. The relative frequency comes from
+  two consecutive pairs, so nothing is assumed about the rate of the
+  pulses.
+- `qErr`: nanoseconds, with the sign of `TimeMsg.PulseOffset`; present
+  when the channel has a receiver and a message matched the pulse.
+- `temp`: the temperature of the channel's oscillator, a number in
+  degrees Celsius; present when the channel has a temperature source.
+- `refTemp`: the temperature of the PHC's clock, the reference that
+  every `timestamp` is measured against, in the same form; present when
+  the PHC has a temperature source.
+
+### qErr
+
+- Initially from pre-pulse messages only (UBX-TIM-TP and its like), so
+  that a record is written as soon as its pulse is read.
+- A message is matched to a pulse by second, as `satpulsed` does, with
+  the pulse's second taken from the system clock because the PHC is
+  not set: `tPulse` rounded to a second must equal the message's time.
+  For a message with a TAI time, TAI-UTC is taken as a fixed 37 s; a
+  message with only a UTC time is compared directly.
+- A value above 100 ns is rejected, as in `satpulsed`. A pulse with no
+  matching message has no `qErr`.
+- Post-pulse `qErr` (Septentrio xPPSOffset, UBX-TIM-TOS) is deferred.
+  It means holding a channel's record until its message arrives. The
+  loss is small for now: in the mosaic-G5 captures under
+  `gps/testdata/packets/septentrio` the offset stays below 0.7 ns.
+
+### Receivers
+
+A channel may have a GNSS receiver, reached in one of two ways.
+
+- **A serial port that the experiment owns.** A per-channel flag makes
+  `satpulselab` probe and configure the receiver as `satpulsed` does
+  with a PHC, but asking only for what it needs: the time pulse, and
+  the time-pulse message with its time in TAI (`PVTMsgTimePulse`,
+  `PVTMsgTAI`). Without the flag the receiver is neither probed nor
+  changed.
+- **A `satpulsed` proxy over TCP, read only.** `satpulsed` owns the
+  serial port, and `satpulselab` neither probes nor configures. This
+  lets one receiver serve everything on a board at once: `satpulsed`
+  disciplines another PHC from the pulse, chrony synchronizes the
+  system clock from that PHC, and `satpulselab` timestamps the same
+  pulse on a free-running clock and can record the disciplined PHC's
+  output on a further channel. A `satpulsed` with a PHC enables the
+  time-pulse message itself; one without does not, and the receiver is
+  then configured beforehand with `satpulsetool gps`.
+
+### Temperature
+
+- Temperature sources are named and given by path.
+- A source belongs to an oscillator. It is attached to the PHC when the
+  PHC's own clock is that oscillator, and to a channel when the channel
+  is that oscillator's signal.
+
+### The metadata
+
+Constant metadata of the run, separate from the stream: the PHC, the
+configured channels, the temperature sources, and for each receiver
+that `satpulselab` configured, its `ReceiverInfo` and its configuration
+as applied. A receiver read through a proxy has no `ReceiverInfo`.
+
+### Delivery
+
+- A local JSONL file and an HTTP interface, both.
+- HTTP carries JSON Lines, not server-sent events, and a page for
+  people showing the status and the metadata.
+- Each instance has its own files, and each start writes new ones and
+  never appends: the file name is the instance and a disambiguating
+  integer.
+- Log files are not read back. Network clients do not read the log
+  files either, so what a client that connects during a run sees of
+  the earlier data is whatever is kept in memory for it.
+
+### Sharing the PHC
+
+- An experiment does not own the PHC: chrony must be able to keep using
+  it as a time source while an experiment runs.
+- `satpulselab` enables the channels it is configured with. On exit it
+  disables them only if no other process has the device open;
+  otherwise it disables nothing.
+
+## Facts the design rests on
+
+These were checked while the design was made and explain several of the
+decisions.
+
+The Linux PTP character device (checked in the 7.4 source):
+
+- Enabling an external timestamp channel is device-wide. The core keeps
+  no count and no owner: any descriptor opened for writing can disable
+  a channel for everyone, and enabling an enabled channel is harmless.
+- Closing the device disables nothing.
+- Only the event queue and its channel mask are per open descriptor
+  (since 6.7). The mask starts with every channel set.
+
+The MCTC and its driver:
+
+- Its timestamps are counter values converted with a software anchor
+  and rate, which `adjfine`, `adjtime` and `settime` change.
+- Its counter steps are 625 ps, delivered as whole nanoseconds.
+- A hardware cross-timestamp takes about 0.4 ms, so one for each pulse
+  suits pulse-per-second rates and not channels configured for
+  hundreds of events a second.
+- Channels that divide a 10 MHz input restart their divider when
+  enabled, so disabling and enabling one moves the phase of its
+  output.
+
+In this repository:
+
+- `time/phc` opens a PHC, enables channels, reads events and offers
+  the system/PHC pair by the most precise ioctl that works
+  (`Clock.SysOffset`), and reads the frequency adjustment
+  (`Clock.FreqOffset`). Its `ExttsMaskSingle` selects one channel for a
+  descriptor; several channels on one descriptor need an addition.
+- `gps/lib/ntptime` reads the kernel's NTP state (`Get`).
+- `time/lib/fuser` lists the processes that have a path open. It
+  compares the path as given, without resolving symbolic links, and
+  sees other users' processes only with enough privilege.
+- `gps/app/gpsio`, `gps/app/gpscfg` and `gps/gpsreg` open a receiver,
+  probe and configure it, and deliver its messages; `satpulsed`'s use
+  of them is in `time/app/daemon`. `gpscfg.Configure` returns the
+  `ReceiverInfo` and the applied properties. A target with nothing to
+  set and nothing to get probes nothing.
+- `satpulsed`'s receiver options (`GPSConfig` and its target) are in
+  `time/app/daemon` and tied to the daemon's own features.
+- `gpsio` opens serial devices and Unix sockets; it has no TCP client.
+- UBX-TIM-TP is decoded with a TAI time when the receiver's time base
+  is a GNSS and with a UTC time when it is UTC.
+
+## Not decided
+
+Left open on purpose. The implementation should take the simplest
+choice that fits the rest of the repository, and say which it took.
+
+- The TOML schema. The sketch below shows the intent only.
+- The HTTP paths, and what the status page shows. As implemented, the
+  status page at `/` is the entry point for programs as well as people:
+  it embeds the metadata as a JSON data block (`id="phase-meta"`) and
+  links (`rel="describes"`) to the record stream of its own run,
+  `stream?run=N`, which answers 404 once another run has started.
+  `/meta` and `/status` give the metadata and the status as JSON.
+- How the metadata is stored on disk. A sidecar JSON file beside the
+  `.jsonl` file is the leaning (named as metadata, not `.init.`).
+- How much earlier data is kept in memory for HTTP clients.
+- Whether a temperature is read for each pulse or sampled on its own
+  and the last value attached, and what exactly a source's path names.
+- Where warnings go beyond the log.
+- At startup with an unsynchronized system clock: wait or refuse. What
+  to do when synchronization is lost during a run.
+- How the disambiguating integer is chosen.
+- Which receiver options are exposed under `gps.` beyond `gps.config`
+  and `gps.vendor` (e.g. `"casic"`). Fixed position, survey, and
+  antenna cable delay are the candidates; a mobile mode is not needed.
+- What a run does when a receiver fails to configure or stops sending.
+- The package layout.
+
+A sketch of a configuration, to show the intent:
+
+```toml
+[phc]
+device = "/dev/ptp_mctc"       # or interface = "enp1s0"
+temp = "tcxo"                  # the PHC's clock is the TCXO
+
+[[channel]]
+name = "f9t"
+phc.index = 7                  # or phc.pin = 0
+serial.device = "/dev/ttyS1"
+serial.speed = 115200
+gps.config = true
+
+[[channel]]
+name = "rb"
+phc.index = 17
+oscillator = true
+
+[[temp]]
+name = "tcxo"
+path = "/sys/bus/iio/devices/iio:device0"
+
+[http]
+listen = ":8080"
+```
+
+## Order of work
+
+A suggestion, each step useful by itself:
+
+1. The PHC alone: channels, `timestamp`, `tRead`, `tPulse`, the file,
+   the checks of the system clock and of PHC adjustment, the exit
+   rule.
+2. HTTP: the stream, the metadata, the status page.
+3. Temperature.
+4. A receiver on an owned serial port, and `qErr`.
+5. A receiver through a `satpulsed` proxy.
+
+## Later
+
+- Post-pulse `qErr`.
+- Other timestampers, such as a TAPR TICC.
+- Sub-nanosecond timestamps, when the PHC interface carries them.
+- Prometheus metrics; TimeLab output.
