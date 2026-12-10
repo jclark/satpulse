@@ -23,8 +23,8 @@ func TestOpenRunFilesSequential(t *testing.T) {
 	if rf1.run != 1 {
 		t.Errorf("run 1 = %d, want 1", rf1.run)
 	}
-	if filepath.Base(rf1.streamPath) != "exp.1.jsonl.gz" || filepath.Base(rf1.metaPath) != "exp.1.meta.json" {
-		t.Errorf("unexpected paths: %s, %s", rf1.streamPath, rf1.metaPath)
+	if filepath.Base(rf1.streamPath) != "exp.1.jsonl.gz" {
+		t.Errorf("unexpected path: %s", rf1.streamPath)
 	}
 	rf1.close()
 
@@ -37,8 +37,8 @@ func TestOpenRunFilesSequential(t *testing.T) {
 	}
 	rf2.close()
 
-	// Pre-create a higher numbered sidecar metadata file; next run should advance past it.
-	if err := os.WriteFile(filepath.Join(dir, "exp.5.meta.json"), []byte("{}\n"), 0o644); err != nil {
+	// Pre-create a higher numbered record file; next run should advance past it.
+	if err := os.WriteFile(filepath.Join(dir, "exp.5.jsonl.gz"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rf3, err := openRunFiles(dir, "exp")

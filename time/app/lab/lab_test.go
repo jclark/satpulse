@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -34,13 +35,17 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 		},
 		Sensors: []SensorMetadata{{Name: "tcxo", Path: "/sys/bus/iio/devices/iio:device0", Device: "tmp117", Measure: []string{"temp"}}},
 	}
-	if err := rf.writeMeta(meta); err != nil {
+	metaLine, err := marshalRecord(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rf.writeBlock(newBlock(metaLine, meta.StartTime)); err != nil {
 		t.Fatal(err)
 	}
 
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := newRecordStore(blockSize, time.Hour)
-	status := newRunStatus(meta, rf.streamPath, rf.metaPath, &ntptime.State{Synchronized: true}, nil, store)
+	status := newRunStatus(meta, rf.streamPath, &ntptime.State{Synchronized: true}, nil, store)
 	qStore := newQErrStore()
 	recvs := []*chanReceiver{
 		{chanName: "f9t", qErr: qStore},
@@ -82,9 +87,18 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	// Verify file contents
 	data := readGzipFile(t, rf.streamPath)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("got %d lines, want 3", len(lines))
+	if len(lines) != 4 {
+		t.Fatalf("got %d lines, want 4", len(lines))
 	}
+	// The file starts with the metadata record, which has channels and no chan.
+	var gotMeta Metadata
+	if err := json.Unmarshal([]byte(lines[0]), &gotMeta); err != nil {
+		t.Fatalf("unmarshal metadata: %v", err)
+	}
+	if !reflect.DeepEqual(&gotMeta, meta) {
+		t.Errorf("got  %+v\nwant %+v", &gotMeta, meta)
+	}
+	lines = lines[1:]
 	if expect := `{"sensor":"tcxo","temp":28.25,"tRead":"2026-06-01T12:00:01.25Z"}`; lines[2] != expect {
 		t.Errorf("got  %s\nwant %s", lines[2], expect)
 	}

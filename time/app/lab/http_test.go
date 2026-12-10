@@ -19,91 +19,14 @@ import (
 	"github.com/jclark/satpulse/gps/lib/ntptime"
 )
 
-func TestHTTPEndpoints(t *testing.T) {
-	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-	meta := &Metadata{
-		Version:   "test",
-		StartTime: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
-		Instance:  "mctc",
-		Run:       1,
-		PHC:       PHCMetadata{Device: "/dev/ptp_mctc", ExttsChans: 21},
-		Channels:  []ChanMetadata{{Name: "f9t", PHCIndex: 7}},
-	}
-	metaJSON, _ := json.MarshalIndent(meta, "", "  ")
-	store := newRecordStore(blockSize, time.Hour)
-	status := newRunStatus(meta, "/tmp/mctc.1.jsonl.gz", "/tmp/mctc.1.meta.json", &ntptime.State{Synchronized: true}, nil, store)
-	status.addWarning("test warning")
-
-	store.add([]byte("{\"chan\":\"f9t\",\"timestamp\":\"1.000000000\"}\n"), time.Now())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, store))
-	defer srv.Close()
-
-	// GET /meta
-	resp, err := http.Get(srv.URL + "/meta")
+// testMetaBlock returns the metadata record for meta, as a line and as a block.
+func testMetaBlock(t *testing.T, meta *Metadata) ([]byte, *block) {
+	t.Helper()
+	line, err := marshalRecord(meta)
 	if err != nil {
-		t.Fatalf("GET /meta: %v", err)
+		t.Fatalf("marshal metadata: %v", err)
 	}
-	var gotMeta Metadata
-	if err := json.NewDecoder(resp.Body).Decode(&gotMeta); err != nil {
-		t.Fatalf("decode /meta: %v", err)
-	}
-	resp.Body.Close()
-	if gotMeta.Instance != "mctc" || len(gotMeta.Channels) != 1 {
-		t.Errorf("unexpected /meta: %+v", gotMeta)
-	}
-
-	// GET /status
-	resp, err = http.Get(srv.URL + "/status")
-	if err != nil {
-		t.Fatalf("GET /status: %v", err)
-	}
-	var gotStatus StatusSnapshot
-	if err := json.NewDecoder(resp.Body).Decode(&gotStatus); err != nil {
-		t.Fatalf("decode /status: %v", err)
-	}
-	resp.Body.Close()
-	if !gotStatus.NTP.Synchronized || len(gotStatus.Warnings) != 1 {
-		t.Errorf("unexpected /status: %+v", gotStatus)
-	}
-
-	// GET / (HTML status page)
-	resp, err = http.Get(srv.URL + "/")
-	if err != nil {
-		t.Fatalf("GET /: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "satpulselab: mctc") || !strings.Contains(string(body), "test warning") {
-		t.Errorf("status page missing expected content")
-	}
-
-	// GET /stream (backfill + live)
-	streamCtx, streamCancel := context.WithCancel(context.Background())
-	defer streamCancel()
-	req, _ := http.NewRequestWithContext(streamCtx, "GET", srv.URL+"/stream", nil)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET /stream: %v", err)
-	}
-	defer resp.Body.Close()
-	sc := bufio.NewScanner(resp.Body)
-	if !sc.Scan() {
-		t.Fatalf("expected history line from /stream: %v", sc.Err())
-	}
-	if !strings.Contains(sc.Text(), `"timestamp":"1.000000000"`) {
-		t.Errorf("history line = %q", sc.Text())
-	}
-	store.add([]byte("{\"chan\":\"f9t\",\"timestamp\":\"2.000000000\"}\n"), time.Now())
-	if !sc.Scan() {
-		t.Fatalf("expected live line from /stream: %v", sc.Err())
-	}
-	if !strings.Contains(sc.Text(), `"timestamp":"2.000000000"`) {
-		t.Errorf("live line = %q", sc.Text())
-	}
-	streamCancel()
+	return line, newBlock(line, time.Time{})
 }
 
 func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *recordStore) {
@@ -112,92 +35,64 @@ func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *recordStore
 	if err != nil {
 		t.Fatalf("marshal metadata: %v", err)
 	}
+	_, metaBlock := testMetaBlock(t, meta)
 	store := newRecordStore(blockSize, time.Hour)
-	status := newRunStatus(meta, "/tmp/mctc.7.jsonl.gz", "/tmp/mctc.7.meta.json", &ntptime.State{Synchronized: true}, nil, store)
+	status := newRunStatus(meta, "/tmp/mctc.7.jsonl.gz", &ntptime.State{Synchronized: true}, nil, store)
+	status.addWarning("test warning")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, status, store))
+	srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, metaJSON, metaBlock, status, store))
 	t.Cleanup(srv.Close)
 	return srv, store
 }
 
-func httpGetBody(t *testing.T, url string) string {
-	t.Helper()
-	resp, err := http.Get(url)
+func TestStatusPage(t *testing.T) {
+	srv, _ := newTestServer(t, &Metadata{Instance: "mctc", Run: 7, Channels: []ChanMetadata{{Name: "f9t", PHCIndex: 7}}})
+	resp, err := http.Get(srv.URL + "/")
 	if err != nil {
-		t.Fatalf("GET %s: %v", url, err)
+		t.Fatalf("GET /: %v", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("read %s: %v", url, err)
+		t.Fatalf("read /: %v", err)
 	}
-	return string(body)
-}
-
-func TestStatusPageEntryPoint(t *testing.T) {
-	meta := &Metadata{
-		Version:   "test",
-		StartTime: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
-		Instance:  "mctc",
-		Run:       7,
-		PHC:       PHCMetadata{Device: "/dev/ptp_mctc", ExttsChans: 21},
-		Channels:  []ChanMetadata{{Name: `</script><!-- "a" & 'b'`, PHCIndex: 7}},
-	}
-	srv, _ := newTestServer(t, meta)
-	page := httpGetBody(t, srv.URL+"/")
-	const link = `<link rel="describes" type="application/x-ndjson" href="stream?run=7">`
-	if !strings.Contains(page, link) {
-		t.Errorf("status page does not contain %s", link)
-	}
-	const open = `<script type="application/json" id="phase-meta">`
-	_, rest, ok := strings.Cut(page, open)
-	if !ok {
-		t.Fatalf("status page does not contain %s", open)
-	}
-	// The first </script> ends the element, as it does for an HTML parser.
-	block, _, ok := strings.Cut(rest, "</script>")
-	if !ok {
-		t.Fatalf("metadata block is not terminated")
-	}
-	if strings.Contains(block, "<!--") {
-		t.Errorf("metadata block contains <!--")
-	}
-	var got, expect Metadata
-	if err := json.Unmarshal([]byte(block), &got); err != nil {
-		t.Fatalf("unmarshal metadata block: %v\n%s", err, block)
-	}
-	if err := json.Unmarshal([]byte(httpGetBody(t, srv.URL+"/meta")), &expect); err != nil {
-		t.Fatalf("unmarshal /meta: %v", err)
-	}
-	if !reflect.DeepEqual(got, expect) {
-		t.Errorf("got  %+v\nwant %+v", got, expect)
-	}
-	if !reflect.DeepEqual(&got, meta) {
-		t.Errorf("got  %+v\nwant %+v", &got, meta)
+	page := string(body)
+	// The link is how a program that is given the address of the page finds the stream.
+	for _, expect := range []string{
+		`<link rel="describes" type="application/x-ndjson" href="stream">`,
+		"satpulselab: mctc",
+		"test warning",
+		"&#34;channels&#34;",
+	} {
+		if !strings.Contains(page, expect) {
+			t.Errorf("status page does not contain %s", expect)
+		}
 	}
 }
 
-func TestStreamRun(t *testing.T) {
-	const line = `{"chan":"f9t","timestamp":"1.000000000"}`
+func TestStream(t *testing.T) {
+	meta := &Metadata{Instance: "mctc", Run: 7, Channels: []ChanMetadata{{Name: "f9t", PHCIndex: 7}}}
+	metaLine, _ := testMetaBlock(t, meta)
+	const history = `{"chan":"f9t","timestamp":"1.000000000"}`
+	const live = `{"chan":"f9t","timestamp":"2.000000000"}`
+	// Every connection gets the metadata record first, whatever history it asks for.
 	tests := []struct {
 		name         string
 		query        string
 		expectStatus int
-		expectLine   string
+		expect       []string
 	}{
-		{name: "no run", query: "", expectStatus: http.StatusOK, expectLine: line},
-		{name: "current run", query: "?run=7", expectStatus: http.StatusOK, expectLine: line},
-		{name: "current run with history", query: "?run=7&history=1", expectStatus: http.StatusOK, expectLine: line},
-		{name: "other run", query: "?run=6", expectStatus: http.StatusNotFound},
-		{name: "unparsable run", query: "?run=x", expectStatus: http.StatusBadRequest},
-		{name: "current run with invalid history", query: "?run=7&history=x", expectStatus: http.StatusBadRequest},
+		{name: "all history", query: "", expectStatus: http.StatusOK, expect: []string{strings.TrimSuffix(string(metaLine), "\n"), history, live}},
+		{name: "some history", query: "?history=60", expectStatus: http.StatusOK, expect: []string{strings.TrimSuffix(string(metaLine), "\n"), history, live}},
+		{name: "no history", query: "?history=0", expectStatus: http.StatusOK, expect: []string{strings.TrimSuffix(string(metaLine), "\n"), live}},
+		{name: "invalid history", query: "?history=x", expectStatus: http.StatusBadRequest},
 	}
-	srv, store := newTestServer(t, &Metadata{Instance: "mctc", Run: 7})
-	store.add([]byte(line+"\n"), time.Now())
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			srv, store := newTestServer(t, meta)
+			store.add([]byte(history+"\n"), time.Now())
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/stream"+tc.query, nil)
@@ -218,12 +113,15 @@ func TestStreamRun(t *testing.T) {
 				}
 				return
 			}
+			// The response headers have arrived, so the client is subscribed.
+			store.add([]byte(live+"\n"), time.Now())
 			sc := bufio.NewScanner(resp.Body)
-			if !sc.Scan() {
-				t.Fatalf("no line from stream: %v", sc.Err())
+			var got []string
+			for len(got) < len(tc.expect) && sc.Scan() {
+				got = append(got, sc.Text())
 			}
-			if sc.Text() != tc.expectLine {
-				t.Errorf("got  %s\nwant %s", sc.Text(), tc.expectLine)
+			if !reflect.DeepEqual(got, tc.expect) {
+				t.Errorf("got  %q\nwant %q (err %v)", got, tc.expect, sc.Err())
 			}
 		})
 	}
@@ -248,13 +146,16 @@ func TestStreamEncoding(t *testing.T) {
 			// Blocks of a few lines, so that the history has several blocks and a partly filled one.
 			store := newRecordStore(100, time.Hour)
 			meta := &Metadata{Instance: "mctc", Run: 7}
-			status := newRunStatus(meta, "", "", nil, nil, store)
+			metaLine, metaBlock := testMetaBlock(t, meta)
+			status := newRunStatus(meta, "", nil, nil, store)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-			srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, nil, status, store))
+			srv := httptest.NewServer(newHTTPMux(ctx, lg, meta, nil, metaBlock, status, store))
 			defer srv.Close()
-			var history, live []byte
+			// The stream starts with the metadata record, as the record file does.
+			history := bytes.Clone(metaLine)
+			var live []byte
 			for i := range 10 {
 				history = append(history, line(i)...)
 				store.add(line(i), time.Now())

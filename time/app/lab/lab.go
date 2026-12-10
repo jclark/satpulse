@@ -113,13 +113,20 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	ver, _ := cmd.Version()
 	startTime := time.Now().UTC()
 	meta := buildMetadata(ver, startTime, instance, rf.run, cfg, phcH, recvs, sensors)
-	if err := rf.writeMeta(meta); err != nil {
-		return fmt.Errorf("write metadata file %s: %w", rf.metaPath, err)
+	metaLine, err := marshalRecord(meta)
+	if err != nil {
+		return err
 	}
-	lg.Info("started experiment run", "instance", instance, "run", rf.run, "stream", rf.streamPath, "meta", rf.metaPath)
+	// The metadata is a block of its own, so that it can be sent ahead of
+	// whatever history an HTTP client gets.
+	metaBlock := newBlock(metaLine, startTime)
+	if err := rf.writeBlock(metaBlock); err != nil {
+		return fmt.Errorf("write metadata to %s: %w", rf.streamPath, err)
+	}
+	lg.Info("started experiment run", "instance", instance, "run", rf.run, "stream", rf.streamPath)
 
 	store := newRecordStore(blockSize, cfg.HTTP.history())
-	status := newRunStatus(meta, rf.streamPath, rf.metaPath, ntpState, sensors, store)
+	status := newRunStatus(meta, rf.streamPath, ntpState, sensors, store)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -130,7 +137,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}()
 
 	if cfg.HTTP.Listen != "" {
-		if _, err := startHTTP(runCtx, lg, &wg, cfg.HTTP, meta, status, store); err != nil {
+		if _, err := startHTTP(runCtx, lg, &wg, cfg.HTTP, meta, metaBlock, status, store); err != nil {
 			return err
 		}
 	}

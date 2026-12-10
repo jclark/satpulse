@@ -208,7 +208,7 @@ These packages provide daemon orchestration and CLI. They are in the command lay
 
 `time/app/daemon` implements the satpulsed daemon. It orchestrates all the parts of the satpulsed program. It also handles the TOML config file and provides HTTP endpoints for the web interface and metrics.
 
-`time/app/lab` implements the satpulselab pulse capture program for timing experiments. It captures external timestamp events from multiple channels of a free-running Linux PHC, estimates pulse system time (`tPulse`) via PHC/system clock pairs, monitors for PHC steps, frequency adjustments, and NTP synchronization loss, matches pre-pulse GNSS `qErr` from owned serial ports or read-only `satpulsed` TCP proxies, reads sensors, and delivers a JSONL stream of pulse and sensor records both to per-run files (with a sidecar metadata JSON file) and over HTTP alongside an HTML status and metadata page.
+`time/app/lab` implements the satpulselab pulse capture program for timing experiments. It captures external timestamp events from multiple channels of a free-running Linux PHC, estimates pulse system time (`tPulse`) via PHC/system clock pairs, monitors for PHC steps, frequency adjustments, and NTP synchronization loss, matches pre-pulse GNSS `qErr` from owned serial ports or read-only `satpulsed` TCP proxies, reads sensors, and delivers a JSONL stream of pulse and sensor records, which starts with a record of the run's metadata, both to per-run files and over HTTP alongside an HTML status and metadata page.
 
 `time/app/syncsimcmd` implements the `syncsim` subcommand of satpulsetool. It parses configuration and command-line arguments, then orchestrates a discrete-event simulation of the synchronization system using `time/internal/syncsim`.
 

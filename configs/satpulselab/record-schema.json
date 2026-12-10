@@ -1,7 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "A line of the satpulselab record stream. The two kinds of record are told apart by their fields.",
+  "description": "A line of the satpulselab record stream. The three kinds of record are told apart by their fields. The first line is the metadata; a later metadata record replaces the earlier one completely.",
   "oneOf": [
+    {
+      "$ref": "meta-schema.json"
+    },
     {
       "type": "object",
       "description": "A pulse on a channel",

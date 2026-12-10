@@ -26,7 +26,7 @@ const (
 	streamWriteTimeout  = 10 * time.Second
 )
 
-func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTTPConfig, meta *Metadata, status *runStatus, store *recordStore) (net.Addr, error) {
+func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTTPConfig, meta *Metadata, metaBlock *block, status *runStatus, store *recordStore) (net.Addr, error) {
 	if cfg.Listen == "" {
 		return nil, nil
 	}
@@ -42,7 +42,7 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 	}
 	metaJSON = append(metaJSON, '\n')
 
-	mux := newHTTPMux(ctx, lg, meta, metaJSON, status, store)
+	mux := newHTTPMux(ctx, lg, meta, metaJSON, metaBlock, status, store)
 	srv := &http.Server{Handler: mux}
 	wg.Go(func() {
 		lg.Info("HTTP server listening", "addr", ln.Addr().String())
@@ -63,50 +63,26 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 	return ln.Addr(), nil
 }
 
-func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON []byte, status *runStatus, store *recordStore) *http.ServeMux {
+// newHTTPMux returns the handler for the two pages: the status page, which is
+// HTML for people, and the record stream, which the status page links to.
+func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON []byte, metaBlock *block, status *runStatus, store *recordStore) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		handleStatusPage(w, meta, metaJSON, status)
 	})
-	mux.HandleFunc("GET /meta", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(metaJSON)
-	})
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		data, err := json.MarshalIndent(status.snapshot(), "", "  ")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		data = append(data, '\n')
-		w.Write(data)
-	})
 	mux.HandleFunc("GET /stream", func(w http.ResponseWriter, r *http.Request) {
-		handleStream(ctx, lg, w, r, meta.Run, store)
+		handleStream(ctx, lg, w, r, metaBlock, store)
 	})
 	return mux
 }
 
-// handleStream serves the record stream. A run parameter, as in the link of
-// the status page, makes a client that read the metadata of one run get 404
-// rather than the records of a later run. A history parameter limits the
-// history that precedes the live records to that many seconds.
-func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r *http.Request, run int, store *recordStore) {
-	query := r.URL.Query()
-	if q := query.Get("run"); q != "" {
-		n, err := strconv.Atoi(q)
-		if err != nil {
-			http.Error(w, "invalid run parameter", http.StatusBadRequest)
-			return
-		}
-		if n != run {
-			http.Error(w, "not the current run", http.StatusNotFound)
-			return
-		}
-	}
+// handleStream serves the record stream: the metadata record, then the
+// history, then the live records, so that what a client reads is what the
+// record file holds. A history parameter limits the history to that many
+// seconds.
+func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r *http.Request, metaBlock *block, store *recordStore) {
 	maxAge := time.Duration(-1)
-	if q := query.Get("history"); q != "" {
+	if q := r.URL.Query().Get("history"); q != "" {
 		n, err := strconv.Atoi(q)
 		if err != nil || n < 0 {
 			http.Error(w, "invalid history parameter", http.StatusBadRequest)
@@ -125,7 +101,7 @@ func handleStream(ctx context.Context, lg *slog.Logger, w http.ResponseWriter, r
 	}
 	blocks, open, ch, unsub := store.subscribe(maxAge, time.Now())
 	defer unsub()
-	err := sw.writeHistory(blocks, open)
+	err := sw.writeHistory(append([]*block{metaBlock}, blocks...), open)
 	for err == nil {
 		select {
 		case <-r.Context().Done():
@@ -267,20 +243,16 @@ type statusPageData struct {
 	Meta     *Metadata
 	Status   StatusSnapshot
 	MetaJSON string
-	// MetaBlock is the metadata JSON as the content of a script element. It relies
-	// on encoding/json writing <, > and & as \u escapes, so it cannot end the element.
-	MetaBlock template.JS
-	Uptime    string
+	Uptime   string
 }
 
 func handleStatusPage(w http.ResponseWriter, meta *Metadata, metaJSON []byte, status *runStatus) {
 	snap := status.snapshot()
 	data := statusPageData{
-		Meta:      meta,
-		Status:    snap,
-		MetaJSON:  string(metaJSON),
-		MetaBlock: template.JS(metaJSON),
-		Uptime:    (time.Duration(snap.UptimeSeconds) * time.Second).String(),
+		Meta:     meta,
+		Status:   snap,
+		MetaJSON: string(metaJSON),
+		Uptime:   (time.Duration(snap.UptimeSeconds) * time.Second).String(),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := statusPageTmpl.Execute(w, data); err != nil {
@@ -324,7 +296,7 @@ var statusPageTmpl = template.Must(template.New("status").Funcs(template.FuncMap
 <head>
 <meta charset="utf-8">
 <title>satpulselab: {{.Status.Instance}} #{{.Status.Run}}</title>
-<link rel="describes" type="application/x-ndjson" href="stream?run={{.Status.Run}}">
+<link rel="describes" type="application/x-ndjson" href="stream">
 <style>
 body { font-family: system-ui, sans-serif; max-width: 72rem; margin: 1.5rem auto; padding: 0 1rem; color: #1a1a1a; }
 h1, h2 { margin-top: 1.5rem; }
@@ -343,8 +315,6 @@ nav a { margin-right: 1rem; }
 <h1>satpulselab: {{.Status.Instance}} (run {{.Status.Run}})</h1>
 <nav>
 <a href="/stream">JSONL Stream (/stream)</a>
-<a href="/meta">Metadata JSON (/meta)</a>
-<a href="/status">Status JSON (/status)</a>
 </nav>
 
 <h2>Run</h2>
@@ -352,7 +322,6 @@ nav a { margin-right: 1rem; }
 <tr><th>Version</th><td>{{.Meta.Version}}</td></tr>
 <tr><th>Started</th><td>{{.Status.StartTime.Format "2006-01-02T15:04:05Z07:00"}} (uptime {{.Uptime}})</td></tr>
 <tr><th>Stream file</th><td><code>{{.Status.StreamPath}}</code></td></tr>
-<tr><th>Metadata file</th><td><code>{{.Status.MetaPath}}</code></td></tr>
 <tr><th>HTTP stream clients</th><td>{{.Status.StreamClients}} (in-memory history: {{.Status.HistoryBlocks}} blocks, {{.Status.HistoryBytes}} bytes)</td></tr>
 </table>
 
@@ -416,7 +385,6 @@ nav a { margin-right: 1rem; }
 
 <h2>Metadata</h2>
 <pre>{{.MetaJSON}}</pre>
-<script type="application/json" id="phase-meta">{{.MetaBlock}}</script>
 </body>
 </html>
 `))

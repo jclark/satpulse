@@ -10,7 +10,7 @@ import (
 
 const maxStoredWarnings = 100
 
-// WarningEntry records a runtime warning for display on the status page and /status endpoint.
+// WarningEntry records a runtime warning for display on the status page.
 type WarningEntry struct {
 	Time    time.Time `json:"time"`
 	Message string    `json:"message"`
@@ -67,14 +67,13 @@ type SensorStatus struct {
 	Error     string     `json:"error,omitempty"`
 }
 
-// StatusSnapshot is the point-in-time status returned by /status and rendered on /.
+// StatusSnapshot is the point-in-time status rendered on the status page.
 type StatusSnapshot struct {
 	Instance      string          `json:"instance"`
 	Run           int             `json:"run"`
 	StartTime     time.Time       `json:"startTime"`
 	UptimeSeconds float64         `json:"uptimeSeconds"`
 	StreamPath    string          `json:"streamPath"`
-	MetaPath      string          `json:"metaPath"`
 	StreamClients int             `json:"streamClients"`
 	HistoryBlocks int             `json:"historyBlocks"`
 	HistoryBytes  int             `json:"historyBytes"`
@@ -89,7 +88,6 @@ type runStatus struct {
 	mu         sync.RWMutex
 	meta       *Metadata
 	streamPath string
-	metaPath   string
 	ntp        NTPStatus
 	phc        PHCStatus
 	chans      []ChannelStatus
@@ -99,11 +97,10 @@ type runStatus struct {
 	store      *recordStore
 }
 
-func newRunStatus(meta *Metadata, streamPath, metaPath string, ntpState *ntptime.State, sensors *sensorSampler, store *recordStore) *runStatus {
+func newRunStatus(meta *Metadata, streamPath string, ntpState *ntptime.State, sensors *sensorSampler, store *recordStore) *runStatus {
 	rs := &runStatus{
 		meta:       meta,
 		streamPath: streamPath,
-		metaPath:   metaPath,
 		phc: PHCStatus{
 			Device:        meta.PHC.Device,
 			Interface:     meta.PHC.Interface,
@@ -248,7 +245,6 @@ func (rs *runStatus) snapshot() StatusSnapshot {
 		StartTime:     rs.meta.StartTime,
 		UptimeSeconds: time.Since(rs.meta.StartTime).Seconds(),
 		StreamPath:    rs.streamPath,
-		MetaPath:      rs.metaPath,
 		NTP:           rs.ntp,
 		PHC:           rs.phc,
 		Channels:      chans,
