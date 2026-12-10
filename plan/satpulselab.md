@@ -69,8 +69,9 @@ logger side by side, and merging the three afterwards by read time.
 
 ### The stream
 
-Two kinds of record, told apart by their fields and not by a type
-field.
+Three kinds of record, told apart by their fields and not by a type
+field: a pulse record has `chan`, a sensor record has `sensor`, and a
+metadata record has `channels`.
 
 A pulse record follows clock-model's phase data format, so that its
 tools read those records as they are:
@@ -96,6 +97,11 @@ A sensor record is a reading of a sensor:
 - `sensor`: the sensor's name.
 - `temp`: the temperature, a number in degrees Celsius.
 - `tRead`: the system time at which the sensor was read.
+
+A metadata record is the first record of the stream and describes the
+records that follow it. It is on one line, as every record is. A later
+metadata record replaces the earlier one completely. `satpulselab`
+writes only the first.
 
 ### qErr
 
@@ -148,21 +154,35 @@ A channel may have a GNSS receiver, reached in one of two ways.
 
 ### The metadata
 
-Constant metadata of the run, separate from the stream: the PHC, the
-configured channels, the sensors, and for each receiver that
-`satpulselab` configured, its `ReceiverInfo` and its configuration as
-read back from it. A receiver read through a proxy has no
-`ReceiverInfo`. For each sensor it gives the path, the kernel's name
+Constant metadata of the run, carried in the stream as its metadata
+record: the PHC, the configured channels, the sensors, and for each
+receiver that `satpulselab` configured, its `ReceiverInfo` and its
+configuration as read back from it. A receiver read through a proxy has
+no `ReceiverInfo`. For each sensor it gives the path, the kernel's name
 for the device, and what it measures.
+
+`channels` is what marks the record as metadata, because channels are
+what any source of such records has, whatever makes the timestamps. It
+is always present, and would be an empty list for a run with no
+channels.
 
 There are JSON schemas for the configuration file, a record and the
 metadata.
 
 ### Delivery
 
-- A local JSONL file and an HTTP interface, both.
-- HTTP carries JSON Lines, not server-sent events, and a page for
-  people showing the status and the metadata.
+- A local JSONL file and an HTTP interface, both, in one format: a
+  metadata record, then pulse and sensor records. A run is a single
+  file, with no separate file for the metadata, and a stream saved
+  from HTTP is such a file.
+- HTTP has two pages and no more. One is HTML, for people, showing the
+  status and the metadata. The other is the stream, for programs: JSON
+  Lines, not server-sent events. The HTML page links to the stream, so
+  that a program given the address of the page finds the stream from
+  it.
+- The metadata record is a block of its own. It is written to the file
+  when the run starts, and it is kept for the whole run, however short
+  the history that is kept.
 - Records are collected into blocks of 64 kB, a size and not a length
   of time, and each block is compressed once, when it is full. The
   same compressed block goes to the file, is kept in memory for HTTP
@@ -174,13 +194,15 @@ metadata.
   a write. The records of the block being filled are not in the file:
   they are lost if the program does not stop cleanly, which is
   accepted.
+- Every HTTP connection gets the metadata record first, then the
+  history, then the live records.
 - A client that accepts gzip gets the stream as one gzip stream, made
   of the blocks as they were compressed followed by the live records.
   Other clients get plain lines.
 - The blocks of the last while are kept in memory for clients that
   connect during a run: a number of seconds, a day unless configured.
   A client may ask for fewer seconds.
-- Each instance has its own files, and each start writes new ones and
+- Each instance has its own files, and each start writes a new one and
   never appends: the file name is the instance and a disambiguating
   integer.
 - Log files are not read back. Network clients do not read the log
@@ -250,13 +272,8 @@ choice that fits the rest of the repository, and say which it took.
 
 - The TOML schema. The sketch below shows the intent only.
 - The HTTP paths, and what the status page shows. As implemented, the
-  status page at `/` is the entry point for programs as well as people:
-  it embeds the metadata as a JSON data block (`id="phase-meta"`) and
-  links (`rel="describes"`) to the record stream of its own run,
-  `stream?run=N`, which answers 404 once another run has started.
-  `/meta` and `/status` give the metadata and the status as JSON.
-- How the metadata is stored on disk. A sidecar JSON file beside the
-  record file is the leaning (named as metadata, not `.init.`).
+  status page is at `/` and the stream at `/stream`, and the page's
+  link to the stream is a `link` element with `rel="describes"`.
 - What exactly a sensor's path names.
 - Where warnings go beyond the log.
 - At startup with an unsynchronized system clock: wait or refuse. What
@@ -310,6 +327,10 @@ A suggestion, each step useful by itself:
 ## Later
 
 - Post-pulse `qErr`.
+- Writing a metadata record after the first, for a change during a
+  run.
+- Pruning the metadata: `version`, `startTime`, `instance` and `run`
+  describe the program's execution, not the experiment's setup.
 - Other timestampers, such as a TAPR TICC.
 - Sub-nanosecond timestamps, when the PHC interface carries them.
 - Prometheus metrics; TimeLab output.
