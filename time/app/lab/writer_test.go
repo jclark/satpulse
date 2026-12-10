@@ -13,42 +13,21 @@ import (
 	"github.com/jclark/satpulse/gps/ptime"
 )
 
-func TestOpenRunFilesSequential(t *testing.T) {
+func TestOpenRunFiles(t *testing.T) {
 	dir := t.TempDir()
-
-	rf1, err := openRunFiles(dir, "exp")
+	rf, err := openRunFiles(dir, "exp", "s1")
 	if err != nil {
-		t.Fatalf("openRunFiles 1: %v", err)
+		t.Fatalf("openRunFiles: %v", err)
 	}
-	if rf1.run != 1 {
-		t.Errorf("run 1 = %d, want 1", rf1.run)
+	defer rf.close()
+	if expect := filepath.Join(dir, "exp.s1.jsonl.gz"); rf.streamPath != expect {
+		t.Errorf("got %s, want %s", rf.streamPath, expect)
 	}
-	if filepath.Base(rf1.streamPath) != "exp.1.jsonl.gz" {
-		t.Errorf("unexpected path: %s", rf1.streamPath)
+	// A run never appends to the file of another.
+	if rf2, err := openRunFiles(dir, "exp", "s1"); err == nil {
+		rf2.close()
+		t.Errorf("opened %s a second time", rf.streamPath)
 	}
-	rf1.close()
-
-	rf2, err := openRunFiles(dir, "exp")
-	if err != nil {
-		t.Fatalf("openRunFiles 2: %v", err)
-	}
-	if rf2.run != 2 {
-		t.Errorf("run 2 = %d, want 2", rf2.run)
-	}
-	rf2.close()
-
-	// Pre-create a higher numbered record file; next run should advance past it.
-	if err := os.WriteFile(filepath.Join(dir, "exp.5.jsonl.gz"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rf3, err := openRunFiles(dir, "exp")
-	if err != nil {
-		t.Fatalf("openRunFiles 3: %v", err)
-	}
-	if rf3.run != 6 {
-		t.Errorf("run 3 = %d, want 6", rf3.run)
-	}
-	rf3.close()
 }
 
 func TestRecordJSONFormat(t *testing.T) {
@@ -141,7 +120,7 @@ func readGzipFile(t *testing.T, path string) []byte {
 }
 
 func TestWriteBlock(t *testing.T) {
-	rf, err := openRunFiles(t.TempDir(), "exp")
+	rf, err := openRunFiles(t.TempDir(), "exp", "s1")
 	if err != nil {
 		t.Fatalf("openRunFiles: %v", err)
 	}

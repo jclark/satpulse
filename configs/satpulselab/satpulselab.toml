@@ -48,6 +48,6 @@ phc.index = 0
 #history = 86400
 
 [log]
-# Each run writes its metadata and its records to NAME.N.jsonl.gz in this
-# directory.
+# Each run writes its metadata and its records to NAME.SESSION.jsonl.gz in
+# this directory, where SESSION is the UUID of the session.
 #dir = "/var/log/satpulselab"

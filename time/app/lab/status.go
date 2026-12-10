@@ -67,10 +67,10 @@ type SensorStatus struct {
 	Error     string     `json:"error,omitempty"`
 }
 
-// StatusSnapshot is the point-in-time status rendered on the status page.
+// StatusSnapshot is the point-in-time status rendered on the status page,
+// which also embeds it as JSON for programs.
 type StatusSnapshot struct {
 	Instance      string          `json:"instance"`
-	Run           int             `json:"run"`
 	StartTime     time.Time       `json:"startTime"`
 	UptimeSeconds float64         `json:"uptimeSeconds"`
 	StreamPath    string          `json:"streamPath"`
@@ -88,6 +88,7 @@ type runStatus struct {
 	mu         sync.RWMutex
 	meta       *Metadata
 	streamPath string
+	startTime  time.Time
 	ntp        NTPStatus
 	phc        PHCStatus
 	chans      []ChannelStatus
@@ -97,10 +98,11 @@ type runStatus struct {
 	store      *recordStore
 }
 
-func newRunStatus(meta *Metadata, streamPath string, ntpState *ntptime.State, sensors *sensorSampler, store *recordStore) *runStatus {
+func newRunStatus(meta *Metadata, streamPath string, startTime time.Time, ntpState *ntptime.State, sensors *sensorSampler, store *recordStore) *runStatus {
 	rs := &runStatus{
 		meta:       meta,
 		streamPath: streamPath,
+		startTime:  startTime,
 		phc: PHCStatus{
 			Device:        meta.PHC.Device,
 			Interface:     meta.PHC.Interface,
@@ -241,9 +243,8 @@ func (rs *runStatus) snapshot() StatusSnapshot {
 	copy(warnings, rs.warnings)
 	snap := StatusSnapshot{
 		Instance:      rs.meta.Instance,
-		Run:           rs.meta.Run,
-		StartTime:     rs.meta.StartTime,
-		UptimeSeconds: time.Since(rs.meta.StartTime).Seconds(),
+		StartTime:     rs.startTime,
+		UptimeSeconds: time.Since(rs.startTime).Seconds(),
 		StreamPath:    rs.streamPath,
 		NTP:           rs.ntp,
 		PHC:           rs.phc,

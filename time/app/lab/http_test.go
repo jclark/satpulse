@@ -37,7 +37,7 @@ func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *recordStore
 	}
 	_, metaBlock := testMetaBlock(t, meta)
 	store := newRecordStore(blockSize, time.Hour)
-	status := newRunStatus(meta, "/tmp/mctc.7.jsonl.gz", &ntptime.State{Synchronized: true}, nil, store)
+	status := newRunStatus(meta, "/tmp/mctc.7.jsonl.gz", time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC), &ntptime.State{Synchronized: true}, nil, store)
 	status.addWarning("test warning")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -48,7 +48,8 @@ func newTestServer(t *testing.T, meta *Metadata) (*httptest.Server, *recordStore
 }
 
 func TestStatusPage(t *testing.T) {
-	srv, _ := newTestServer(t, &Metadata{Instance: "mctc", Run: 7, Channels: []ChanMetadata{{Name: "f9t", PHCIndex: 7}}})
+	// A channel name that would end the script element if it were not escaped.
+	srv, _ := newTestServer(t, &Metadata{Session: "s1", Instance: "mctc", Channels: []ChanMetadata{{Name: `</script><!-- "a" & 'b'`, PHCIndex: 7}}})
 	resp, err := http.Get(srv.URL + "/")
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
@@ -64,16 +65,50 @@ func TestStatusPage(t *testing.T) {
 		`<link rel="describes" type="application/x-ndjson" href="stream">`,
 		"satpulselab: mctc",
 		"test warning",
-		"&#34;channels&#34;",
+		"&#34;session&#34;: &#34;s1&#34;",
 	} {
 		if !strings.Contains(page, expect) {
 			t.Errorf("status page does not contain %s", expect)
 		}
 	}
+	// The status is embedded for programs, which get the path of the record file from it.
+	const open = `<script type="application/json" id="satpulselab-status">`
+	_, rest, ok := strings.Cut(page, open)
+	if !ok {
+		t.Fatalf("status page does not contain %s", open)
+	}
+	// The first </script> ends the element, as it does for an HTML parser.
+	block, _, ok := strings.Cut(rest, "</script>")
+	if !ok {
+		t.Fatalf("status block is not terminated")
+	}
+	if strings.Contains(block, "<!--") {
+		t.Errorf("status block contains <!--")
+	}
+	var got StatusSnapshot
+	if err := json.Unmarshal([]byte(block), &got); err != nil {
+		t.Fatalf("unmarshal status block: %v\n%s", err, block)
+	}
+	got.UptimeSeconds = 0
+	expect := StatusSnapshot{
+		Instance:   "mctc",
+		StartTime:  time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
+		StreamPath: "/tmp/mctc.7.jsonl.gz",
+		NTP:        got.NTP,
+		PHC:        got.PHC,
+		Channels:   got.Channels,
+		Warnings:   got.Warnings,
+	}
+	if !reflect.DeepEqual(got, expect) {
+		t.Errorf("got  %+v\nwant %+v", got, expect)
+	}
+	if len(got.Channels) != 1 || got.Channels[0].Name != `</script><!-- "a" & 'b'` || len(got.Warnings) != 1 {
+		t.Errorf("got channels %+v, warnings %+v", got.Channels, got.Warnings)
+	}
 }
 
 func TestStream(t *testing.T) {
-	meta := &Metadata{Instance: "mctc", Run: 7, Channels: []ChanMetadata{{Name: "f9t", PHCIndex: 7}}}
+	meta := &Metadata{Session: "s1", Instance: "mctc", Channels: []ChanMetadata{{Name: "f9t", PHCIndex: 7}}}
 	metaLine, _ := testMetaBlock(t, meta)
 	const history = `{"chan":"f9t","timestamp":"1.000000000"}`
 	const live = `{"chan":"f9t","timestamp":"2.000000000"}`
@@ -145,9 +180,9 @@ func TestStreamEncoding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Blocks of a few lines, so that the history has several blocks and a partly filled one.
 			store := newRecordStore(100, time.Hour)
-			meta := &Metadata{Instance: "mctc", Run: 7}
+			meta := &Metadata{Session: "s1", Instance: "mctc"}
 			metaLine, metaBlock := testMetaBlock(t, meta)
-			status := newRunStatus(meta, "", nil, nil, store)
+			status := newRunStatus(meta, "", time.Time{}, nil, nil, store)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			lg := slog.New(slog.NewTextHandler(io.Discard, nil))

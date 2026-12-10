@@ -2,6 +2,7 @@ package lab
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,7 +101,9 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}
 
 	instance := cfg.instanceName(configPath)
-	rf, err := openRunFiles(cfg.Log.Dir, instance)
+	startTime := time.Now().UTC()
+	session := newSession(startTime)
+	rf, err := openRunFiles(cfg.Log.Dir, instance, session)
 	if err != nil {
 		return err
 	}
@@ -111,8 +114,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}()
 
 	ver, _ := cmd.Version()
-	startTime := time.Now().UTC()
-	meta := buildMetadata(ver, startTime, instance, rf.run, cfg, phcH, recvs, sensors)
+	meta := buildMetadata(ver, session, instance, cfg, phcH, recvs, sensors)
 	metaLine, err := marshalRecord(meta)
 	if err != nil {
 		return err
@@ -123,10 +125,10 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	if err := rf.writeBlock(metaBlock); err != nil {
 		return fmt.Errorf("write metadata to %s: %w", rf.streamPath, err)
 	}
-	lg.Info("started experiment run", "instance", instance, "run", rf.run, "stream", rf.streamPath)
+	lg.Info("started experiment run", "instance", instance, "session", meta.Session, "stream", rf.streamPath)
 
 	store := newRecordStore(blockSize, cfg.HTTP.history())
-	status := newRunStatus(meta, rf.streamPath, ntpState, sensors, store)
+	status := newRunStatus(meta, rf.streamPath, startTime, ntpState, sensors, store)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -178,7 +180,20 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 	}
 }
 
-func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg *Config, phcH *phcHandle, recvs []*chanReceiver, sensors *sensorSampler) *Metadata {
+// newSession returns a UUID to identify a session that starts at time start.
+// It is a version 7 UUID, which begins with the time in milliseconds, so that
+// sessions sort by when they started; the rest is random.
+func newSession(start time.Time) string {
+	var b [16]byte
+	rand.Read(b[:])
+	ms := uint64(start.UnixMilli())
+	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
+	b[6] = b[6]&0x0f | 0x70
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+func buildMetadata(ver, session, instance string, cfg *Config, phcH *phcHandle, recvs []*chanReceiver, sensors *sensorSampler) *Metadata {
 	chans := make([]ChanMetadata, len(phcH.chans))
 	for i := range phcH.chans {
 		rc := &phcH.chans[i]
@@ -209,10 +224,9 @@ func buildMetadata(ver string, start time.Time, instance string, runNum int, cfg
 		chans[i] = ci
 	}
 	return &Metadata{
-		Version:   ver,
-		StartTime: start,
-		Instance:  instance,
-		Run:       runNum,
+		Session:  session,
+		Version:  ver,
+		Instance: instance,
 		PHC: PHCMetadata{
 			Device:     phcH.device,
 			Interface:  phcH.iface,

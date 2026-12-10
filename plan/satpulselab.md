@@ -70,8 +70,9 @@ logger side by side, and merging the three afterwards by read time.
 ### The stream
 
 Three kinds of record, told apart by their fields and not by a type
-field: a pulse record has `chan`, a sensor record has `sensor`, and a
-metadata record has `channels`.
+field. Each has a field that names what the record is about, with a
+value that says which one: a pulse record has `chan`, a sensor record
+has `sensor`, and a metadata record has `session`.
 
 A pulse record follows clock-model's phase data format, so that its
 tools read those records as they are:
@@ -99,9 +100,17 @@ A sensor record is a reading of a sensor:
 - `tRead`: the system time at which the sensor was read.
 
 A metadata record is the first record of the stream and describes the
-records that follow it. It is on one line, as every record is. A later
-metadata record replaces the earlier one completely. `satpulselab`
-writes only the first.
+records that follow it, which are its session. It is on one line, as
+every record is.
+
+- `session`: a UUID that identifies the session. A client that
+  reconnects tells from it whether it is reading the same session. It
+  is a version 7 UUID, which begins with the time, so that sessions
+  sort by when they started.
+
+A later metadata record starts a new session and replaces the earlier
+one completely: a change of metadata is a new session. `satpulselab`
+writes one metadata record, so a run is one session.
 
 ### qErr
 
@@ -155,16 +164,14 @@ A channel may have a GNSS receiver, reached in one of two ways.
 ### The metadata
 
 Constant metadata of the run, carried in the stream as its metadata
-record: the PHC, the configured channels, the sensors, and for each
-receiver that `satpulselab` configured, its `ReceiverInfo` and its
-configuration as read back from it. A receiver read through a proxy has
-no `ReceiverInfo`. For each sensor it gives the path, the kernel's name
-for the device, and what it measures.
+record: the session, the PHC, the configured channels, the sensors, and
+for each receiver that `satpulselab` configured, its `ReceiverInfo` and
+its configuration as read back from it. A receiver read through a proxy
+has no `ReceiverInfo`. For each sensor it gives the path, the kernel's
+name for the device, and what it measures.
 
-`channels` is what marks the record as metadata, because channels are
-what any source of such records has, whatever makes the timestamps. It
-is always present, and would be an empty list for a run with no
-channels.
+The metadata does not say when the run started or which file holds it.
+Those belong to the program's status, not to the experiment.
 
 There are JSON schemas for the configuration file, a record and the
 metadata.
@@ -176,10 +183,11 @@ metadata.
   file, with no separate file for the metadata, and a stream saved
   from HTTP is such a file.
 - HTTP has two pages and no more. One is HTML, for people, showing the
-  status and the metadata. The other is the stream, for programs: JSON
-  Lines, not server-sent events. The HTML page links to the stream, so
-  that a program given the address of the page finds the stream from
-  it.
+  status and the metadata. The other is the stream: JSON Lines, not
+  server-sent events.
+- A program starts from the HTML page too. The page links to the
+  stream, and embeds the status as JSON, which includes the path of
+  the record file.
 - The metadata record is a block of its own. It is written to the file
   when the run starts, and it is kept for the whole run, however short
   the history that is kept.
@@ -203,8 +211,8 @@ metadata.
   connect during a run: a number of seconds, a day unless configured.
   A client may ask for fewer seconds.
 - Each instance has its own files, and each start writes a new one and
-  never appends: the file name is the instance and a disambiguating
-  integer.
+  never appends: the file name is the instance and the session. The
+  names are therefore unique, and sort by when the runs started.
 - Log files are not read back. Network clients do not read the log
   files either, so what a client that connects during a run sees of
   the earlier data is whatever is kept in memory for it.
@@ -272,13 +280,13 @@ choice that fits the rest of the repository, and say which it took.
 
 - The TOML schema. The sketch below shows the intent only.
 - The HTTP paths, and what the status page shows. As implemented, the
-  status page is at `/` and the stream at `/stream`, and the page's
-  link to the stream is a `link` element with `rel="describes"`.
+  status page is at `/` and the stream at `/stream`, the page's link to
+  the stream is a `link` element with `rel="describes"`, and the status
+  is in a `script` element with `id="satpulselab-status"`.
 - What exactly a sensor's path names.
 - Where warnings go beyond the log.
 - At startup with an unsynchronized system clock: wait or refuse. What
   to do when synchronization is lost during a run.
-- How the disambiguating integer is chosen.
 - Which receiver options are exposed under `gps.` beyond `gps.config`
   and `gps.vendor` (e.g. `"casic"`). Fixed position, survey, and
   antenna cable delay are the candidates; a mobile mode is not needed.
@@ -329,8 +337,8 @@ A suggestion, each step useful by itself:
 - Post-pulse `qErr`.
 - Writing a metadata record after the first, for a change during a
   run.
-- Pruning the metadata: `version`, `startTime`, `instance` and `run`
-  describe the program's execution, not the experiment's setup.
+- Pruning the metadata: `version` and `instance` describe the
+  program's execution, not the experiment's setup.
 - Other timestampers, such as a TAPR TICC.
 - Sub-nanosecond timestamps, when the PHC interface carries them.
 - Prometheus metrics; TimeLab output.

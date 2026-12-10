@@ -1,32 +1,27 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "The constant metadata of a satpulselab run, which is the first line of the record stream and is told apart from the other records by channels",
+  "description": "The constant metadata of a satpulselab session, which is the first line of the record stream and is told apart from the other records by session",
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "session",
     "version",
-    "startTime",
     "instance",
-    "run",
     "phc",
     "channels"
   ],
   "properties": {
+    "session": {
+      "description": "UUID that identifies the session, which is the records that follow this one; a metadata record with other content has another session. It is a version 7 UUID, so sessions sort by when they started",
+      "type": "string",
+      "format": "uuid"
+    },
     "version": {
       "description": "Version of satpulselab",
       "type": "string"
     },
-    "startTime": {
-      "type": "string",
-      "format": "date-time"
-    },
     "instance": {
       "type": "string"
-    },
-    "run": {
-      "description": "Number that distinguishes the runs of an instance",
-      "type": "integer",
-      "minimum": 1
     },
     "phc": {
       "type": "object",

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,20 +16,36 @@ import (
 	"github.com/jclark/satpulse/gps/ptime"
 )
 
+func TestNewSession(t *testing.T) {
+	// The first 48 bits are the time in milliseconds: 2026-06-01T12:00:00Z is 0x19e830e1a00 ms.
+	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	re := regexp.MustCompile(`^019e830e-1a00-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	s := newSession(start)
+	if !re.MatchString(s) {
+		t.Errorf("got %s, want a version 7 UUID that matches %s", s, re)
+	}
+	if s == newSession(start) {
+		t.Errorf("two sessions are both %s", s)
+	}
+	// Sessions sort by when they started.
+	if later := newSession(start.Add(time.Millisecond)); later <= s {
+		t.Errorf("got %s for a later session, which does not sort after %s", later, s)
+	}
+}
+
 func TestHandlePulseEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	rf, err := openRunFiles(dir, "mctc")
+	rf, err := openRunFiles(dir, "mctc", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rf.close()
 
 	meta := &Metadata{
-		Version:   "test",
-		StartTime: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
-		Instance:  "mctc",
-		Run:       rf.run,
-		PHC:       PHCMetadata{Device: "/dev/ptp_mctc", ExttsChans: 21, Sensor: "tcxo"},
+		Session:  "s1",
+		Version:  "test",
+		Instance: "mctc",
+		PHC:      PHCMetadata{Device: "/dev/ptp_mctc", ExttsChans: 21, Sensor: "tcxo"},
 		Channels: []ChanMetadata{
 			{Name: "f9t", PHCIndex: 7, Serial: "/dev/ttyS1"},
 			{Name: "rb", PHCIndex: 17},
@@ -39,13 +56,13 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rf.writeBlock(newBlock(metaLine, meta.StartTime)); err != nil {
+	if err := rf.writeBlock(newBlock(metaLine, time.Time{})); err != nil {
 		t.Fatal(err)
 	}
 
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := newRecordStore(blockSize, time.Hour)
-	status := newRunStatus(meta, rf.streamPath, &ntptime.State{Synchronized: true}, nil, store)
+	status := newRunStatus(meta, rf.streamPath, time.Now(), &ntptime.State{Synchronized: true}, nil, store)
 	qStore := newQErrStore()
 	recvs := []*chanReceiver{
 		{chanName: "f9t", qErr: qStore},
@@ -90,7 +107,10 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("got %d lines, want 4", len(lines))
 	}
-	// The file starts with the metadata record, which has channels and no chan.
+	// The file starts with the metadata record, which is the one that has a session.
+	if !strings.HasPrefix(lines[0], `{"session":"`) {
+		t.Errorf("first line is not a metadata record: %s", lines[0])
+	}
 	var gotMeta Metadata
 	if err := json.Unmarshal([]byte(lines[0]), &gotMeta); err != nil {
 		t.Fatalf("unmarshal metadata: %v", err)

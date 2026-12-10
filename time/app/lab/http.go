@@ -64,7 +64,8 @@ func startHTTP(ctx context.Context, lg *slog.Logger, wg *sync.WaitGroup, cfg HTT
 }
 
 // newHTTPMux returns the handler for the two pages: the status page, which is
-// HTML for people, and the record stream, which the status page links to.
+// HTML for people, and the record stream. The status page is where a program
+// starts too: it links to the stream and embeds the status as JSON.
 func newHTTPMux(ctx context.Context, lg *slog.Logger, meta *Metadata, metaJSON []byte, metaBlock *block, status *runStatus, store *recordStore) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -243,16 +244,25 @@ type statusPageData struct {
 	Meta     *Metadata
 	Status   StatusSnapshot
 	MetaJSON string
-	Uptime   string
+	// StatusBlock is the status as JSON, the content of a script element. It relies
+	// on encoding/json writing <, > and & as \u escapes, so it cannot end the element.
+	StatusBlock template.JS
+	Uptime      string
 }
 
 func handleStatusPage(w http.ResponseWriter, meta *Metadata, metaJSON []byte, status *runStatus) {
 	snap := status.snapshot()
+	statusJSON, err := json.Marshal(snap)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	data := statusPageData{
-		Meta:     meta,
-		Status:   snap,
-		MetaJSON: string(metaJSON),
-		Uptime:   (time.Duration(snap.UptimeSeconds) * time.Second).String(),
+		Meta:        meta,
+		Status:      snap,
+		MetaJSON:    string(metaJSON),
+		StatusBlock: template.JS(statusJSON),
+		Uptime:      (time.Duration(snap.UptimeSeconds) * time.Second).String(),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := statusPageTmpl.Execute(w, data); err != nil {
@@ -295,7 +305,7 @@ var statusPageTmpl = template.Must(template.New("status").Funcs(template.FuncMap
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>satpulselab: {{.Status.Instance}} #{{.Status.Run}}</title>
+<title>satpulselab: {{.Status.Instance}}</title>
 <link rel="describes" type="application/x-ndjson" href="stream">
 <style>
 body { font-family: system-ui, sans-serif; max-width: 72rem; margin: 1.5rem auto; padding: 0 1rem; color: #1a1a1a; }
@@ -312,7 +322,7 @@ nav a { margin-right: 1rem; }
 </style>
 </head>
 <body>
-<h1>satpulselab: {{.Status.Instance}} (run {{.Status.Run}})</h1>
+<h1>satpulselab: {{.Status.Instance}}</h1>
 <nav>
 <a href="/stream">JSONL Stream (/stream)</a>
 </nav>
@@ -385,6 +395,7 @@ nav a { margin-right: 1rem; }
 
 <h2>Metadata</h2>
 <pre>{{.MetaJSON}}</pre>
+<script type="application/json" id="satpulselab-status">{{.StatusBlock}}</script>
 </body>
 </html>
 `))
