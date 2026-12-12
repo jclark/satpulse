@@ -394,3 +394,13 @@ func (s TimeSource) Description() string {
 	}
 	return "unknown"
 }
+
+// GrandmasterSettings holds the members of defaultDS and timePropertiesDS
+// that a grandmaster advertises and that depend on the state of its time source.
+// It has the layout of the GRANDMASTER_SETTINGS_NP management TLV of linuxptp.
+type GrandmasterSettings struct {
+	ClockQuality ClockQuality
+	UTCOffset    int16
+	TimeFlags    TimeFlags
+	TimeSource   TimeSource
+}
