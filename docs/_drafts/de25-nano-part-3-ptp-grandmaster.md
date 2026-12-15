@@ -23,6 +23,8 @@ Fabric changes to generate 400Mhz from 10Mhz clock
 
 Needs 3.3V, square wave (you might be thinking maybe it would be handy to have a litle board to handle this, teaser for future board post)
 
+![DE25-Nano with a 10 MHz signal from a BG7TBL FDIS-2 OCXO frequency standard wired to its GPIO header](/assets/images/de25-nano-10mhz.jpg)
+
 ## Fixing the bugs
 
 How come there can be so many bugs
