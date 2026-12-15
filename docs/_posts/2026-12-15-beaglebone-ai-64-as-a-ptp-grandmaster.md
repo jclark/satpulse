@@ -1,5 +1,6 @@
 ---
 title: BeagleBone AI-64 as a PTP grandmaster
+date: 2026-12-15 13:45:00 +0700
 header:
   image: /assets/images/beaglebone-ai-64-gps.jpg
   teaser: /assets/images/beaglebone-ai-64-gps.jpg
