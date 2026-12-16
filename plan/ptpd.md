@@ -618,14 +618,15 @@ HWTSTAMP_TX_ON. It needs CAP_NET_ADMIN.
 Sockets bound to ports 319 and 320 set `SO_REUSEADDR`, as ptp4l's do, so
 that several programs can share them: ptp4l and `satpulsetool ptp`, or
 two servers in different domains. Running two grandmasters in the same
-domain is then the user's mistake, as it is with ptp4l. Linux should
-deliver a multicast datagram to every socket sharing the port, but a
-unicast one to only one of them; to be checked with `satpulsetool ptp`
-alongside ptp4l.
+domain is then the user's mistake, as it is with ptp4l. Linux delivers a
+multicast datagram to every socket sharing the port, but a unicast one to
+only one of them, the one bound last, as a loopback test on Linux 6.18
+showed. So the receive sockets bind the multicast group rather than the
+wildcard address, which leaves unicast to the other programs.
 
 Three sockets:
 
-1. **Event receive socket**, bound to port 319 with `SO_REUSEADDR` and
+1. **Event receive socket**, bound to 224.0.1.129:319 with `SO_REUSEADDR` and
    `SO_BINDTODEVICE`, `IP_MULTICAST_ALL` off, joined to 224.0.1.129 on the
    interface, with `SO_TIMESTAMPING_NEW` (RX hardware, raw hardware). It is
    a `net.UDPConn` created through `net.ListenConfig.Control`; `ReadMsgUDP`
@@ -925,19 +926,22 @@ packet's source address.
 
 ## Phasing
 
-All phases build on the prerequisite, PR 577. Phases 1 to 3 take their
-code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd` itself
-(PR 576): once phases 1 to 3 are merged, master is merged into `ptpd`,
-whose new commits then replace PTP management with the channel's receiving
-end and set `SO_REUSEADDR`, so that its diff against master is phase 4
-alone.
+All phases build on the prerequisite, PR 577. Phases 1, 2a and 3 take
+their code from the `ptpd` branch as PRs of their own. Phase 4 is `ptpd`
+itself (PR 576): once phases 1, 2a and 3 are merged, master is merged into
+`ptpd`, whose new commits then replace PTP management with the channel's
+receiving end, so that its diff against master is phase 4 alone.
 
 1. **PTP messages** (depends on 577): the additions to `time/lib/ptpmsg`.
-2. **PTP tool** (depends on 1): `time/lib/sockts`, `time/internal/txts`
-   and `satpulsetool ptp`. It can ship on its own.
+2. **PTP tool**, in two PRs:
+   1. **Timestamped sockets** (2a, depends on 577): `time/lib/sockts`
+      and `time/internal/txts`.
+   2. **`satpulsetool ptp`** (2b, depends on 1 and 2a): the tool, with the
+      additions to `time/lib/sockts` that it needs. It can ship on its
+      own.
 3. **Timing metadata channel** (depends on 577): `ptp.TimingMetadata`,
    satpulsed's sending end, and the page documenting the channel.
-4. **PTP server** (depends on 1, 2 and 3): `ptp.Instance`, the
+4. **PTP server** (depends on 2a and 3): `ptp.Instance`, the
    `InstanceWorker` and its components including the receiving end of the
    channel, server mode and its configuration, the unit, packaging and
    docs.
