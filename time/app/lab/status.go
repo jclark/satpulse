@@ -37,23 +37,23 @@ type PHCStatus struct {
 
 // ChannelStatus summarizes live capture statistics for one channel.
 type ChannelStatus struct {
-	Name              string      `json:"name"`
-	PHCIndex          uint32      `json:"phcIndex"`
-	PHCPin            *uint32     `json:"phcPin,omitempty"`
-	Edges             int         `json:"edges,omitempty"`
-	Pulses            uint64      `json:"pulses"`
-	LastTimestamp     *ptime.Time `json:"lastTimestamp,omitempty"`
-	LastTRead         *time.Time  `json:"lastTRead,omitempty"`
-	LastTPulse        *time.Time  `json:"lastTPulse,omitempty"`
-	LastQErr          *float64    `json:"lastQErr,omitempty"`
-	QErrMatched       uint64      `json:"qErrMatched,omitempty"`
-	QErrMissed        uint64      `json:"qErrMissed,omitempty"`
-	ReceiverKind      string      `json:"receiverKind,omitempty"`
-	ReceiverSource    string      `json:"receiverSource,omitempty"`
-	ReceiverConnected bool        `json:"receiverConnected,omitempty"`
-	ReceiverLastMsg   *time.Time  `json:"receiverLastMsg,omitempty"`
-	ReceiverError     string      `json:"receiverError,omitempty"`
-	Sensor            string      `json:"sensor,omitempty"`
+	Name              string             `json:"name"`
+	PHCIndex          uint32             `json:"phcIndex"`
+	PHCPin            *uint32            `json:"phcPin,omitempty"`
+	Edges             int                `json:"edges,omitempty"`
+	Pulses            uint64             `json:"pulses"`
+	LastTimestamp     *ptime.SubnanoTime `json:"lastTimestamp,omitempty"`
+	LastTRead         *time.Time         `json:"lastTRead,omitempty"`
+	LastTPulse        *time.Time         `json:"lastTPulse,omitempty"`
+	LastQErr          *float64           `json:"lastQErr,omitempty"`
+	QErrMatched       uint64             `json:"qErrMatched,omitempty"`
+	QErrMissed        uint64             `json:"qErrMissed,omitempty"`
+	ReceiverKind      string             `json:"receiverKind,omitempty"`
+	ReceiverSource    string             `json:"receiverSource,omitempty"`
+	ReceiverConnected bool               `json:"receiverConnected,omitempty"`
+	ReceiverLastMsg   *time.Time         `json:"receiverLastMsg,omitempty"`
+	ReceiverError     string             `json:"receiverError,omitempty"`
+	Sensor            string             `json:"sensor,omitempty"`
 }
 
 // SensorStatus summarizes the latest reading of one sensor.

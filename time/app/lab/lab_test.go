@@ -47,7 +47,7 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 		Instance: "mctc",
 		PHC:      PHCMetadata{Device: "/dev/ptp_mctc", ExttsChans: 21, Sensor: "tcxo"},
 		Channels: []ChanMetadata{
-			{Name: "f9t", PHCIndex: 7, Serial: "/dev/ttyS1"},
+			{Name: "f9t", PHCIndex: 7, Subnano: true, Serial: "/dev/ttyS1"},
 			{Name: "rb", PHCIndex: 17},
 		},
 		Sensors: []SensorMetadata{{Name: "tcxo", Path: "/sys/bus/iio/devices/iio:device0", Device: "tmp117", Measure: []string{"temp"}}},
@@ -85,7 +85,7 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	ts0 := ptime.Unix(1000, 100)
 	handlePulse(lg, rawPulse{
 		ch:        ch0,
-		timestamp: ts0,
+		timestamp: ptime.SubnanoTime{Nano: ts0, NanoFrac: -0.3751},
 		tRead:     now,
 		pair:      &clockPair{phc: ts0.Add(time.Millisecond), sys: utc1.Add(time.Millisecond), precision: 5 * time.Nanosecond},
 	}, tracker, recvs, rf, store, status, status.addWarning)
@@ -93,7 +93,7 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	ts1 := ptime.Unix(1000, 500000100)
 	handlePulse(lg, rawPulse{
 		ch:        ch1,
-		timestamp: ts1,
+		timestamp: ptime.SubnanoTime{Nano: ts1},
 		tRead:     now,
 		pair:      &clockPair{phc: ts1.Add(time.Millisecond), sys: utc1.Add(501 * time.Millisecond), precision: 5 * time.Nanosecond},
 	}, tracker, recvs, rf, store, status, status.addWarning)
@@ -129,6 +129,9 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &rec1); err != nil {
 		t.Fatalf("unmarshal rec1: %v", err)
 	}
+	if rec0.Timestamp != (ptime.SubnanoTime{Nano: ts0, NanoFrac: -0.375}) || rec1.Timestamp != (ptime.SubnanoTime{Nano: ts1}) {
+		t.Errorf("unexpected exported timestamps: %s, %s", rec0.Timestamp, rec1.Timestamp)
+	}
 	if rec0.Chan != "f9t" || rec0.QErr == nil || *rec0.QErr != -2.5 {
 		t.Errorf("unexpected rec0: %+v", rec0)
 	}
@@ -141,6 +144,9 @@ func TestHandlePulseEndToEnd(t *testing.T) {
 
 	// Verify status snapshot
 	snap := status.snapshot()
+	if ts := snap.Channels[0].LastTimestamp; ts == nil || ts.Nano != ts0 || ts.NanoFrac != -0.3751 {
+		t.Errorf("lost internal timestamp precision: %#v", ts)
+	}
 	if snap.Channels[0].Pulses != 1 || snap.Channels[0].QErrMatched != 1 || snap.Channels[1].Pulses != 1 {
 		t.Errorf("unexpected channel status: %+v", snap.Channels)
 	}

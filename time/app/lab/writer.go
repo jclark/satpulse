@@ -15,11 +15,11 @@ import (
 // Record is the line of the JSONL stream for a pulse.
 // It has no type field so clock-model tools can read it directly.
 type Record struct {
-	Chan      string     `json:"chan"`
-	Timestamp ptime.Time `json:"timestamp"`
-	TRead     time.Time  `json:"tRead"`
-	TPulse    *time.Time `json:"tPulse,omitempty"`
-	QErr      *float64   `json:"qErr,omitempty"`
+	Chan      string            `json:"chan"`
+	Timestamp ptime.SubnanoTime `json:"timestamp"`
+	TRead     time.Time         `json:"tRead"`
+	TPulse    *time.Time        `json:"tPulse,omitempty"`
+	QErr      *float64          `json:"qErr,omitempty"`
 }
 
 // SensorRecord is the line of the JSONL stream for a reading of a sensor.
@@ -62,6 +62,7 @@ type ChanMetadata struct {
 	PHCIndex uint32  `json:"phcIndex"`
 	PHCPin   *uint32 `json:"phcPin,omitempty"`
 	Edges    int     `json:"edges,omitempty"`
+	Subnano  bool    `json:"subnano"`
 	// Oscillator marks a channel whose phase is arbitrary and whose frequency is what matters.
 	Oscillator bool                  `json:"oscillator,omitempty"`
 	Sensor     string                `json:"sensor,omitempty"` // the preferred sensor

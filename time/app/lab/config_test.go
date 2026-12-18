@@ -200,3 +200,27 @@ func TestConfigUnknownFieldRejected(t *testing.T) {
 		t.Error("expected error for unknown TOML field")
 	}
 }
+
+func TestSubnanoPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		setting       string
+		name          string
+		request, warn bool
+	}{
+		{"", "jclark MCTC", true, false},
+		{"", "other", false, false},
+		{"", "", false, false},
+		{"subnano = false", "jclark MCTC", false, false},
+		{"subnano = true", "other", true, true},
+		{"subnano = true", "jclark MCTC", true, true},
+	} {
+		cfg, err := readConfig(strings.NewReader("[phc]\ndevice = \"/dev/ptp0\"\n" + tc.setting + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, warn := subnanoPolicy(cfg.PHC.Subnano, tc.name)
+		if request != tc.request || warn != tc.warn {
+			t.Errorf("%q, %q: request %t, warn %t", tc.setting, tc.name, request, warn)
+		}
+	}
+}

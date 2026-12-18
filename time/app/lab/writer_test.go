@@ -36,7 +36,7 @@ func TestRecordJSONFormat(t *testing.T) {
 	qErr := -3.456
 	rec := Record{
 		Chan:      "f9t",
-		Timestamp: ptime.Unix(12345, 678901234),
+		Timestamp: ptime.SubnanoTime{Nano: ptime.Unix(12345, 678901234)},
 		TRead:     tRead,
 		TPulse:    &tPulse,
 		QErr:      &qErr,
@@ -68,7 +68,7 @@ func TestRecordJSONFormat(t *testing.T) {
 	// Minimal record omits optional fields.
 	minLine, err := marshalRecord(Record{
 		Chan:      "rb",
-		Timestamp: ptime.Unix(100, 0),
+		Timestamp: ptime.SubnanoTime{Nano: ptime.Unix(100, 0)},
 		TRead:     tRead,
 	})
 	if err != nil {

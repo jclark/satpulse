@@ -31,6 +31,7 @@ type resolvedChan struct {
 	pin      uint32
 	hasPin   bool
 	edges    int
+	subnano  bool
 }
 
 type phcHandle struct {
@@ -46,7 +47,7 @@ type phcHandle struct {
 
 type rawPulse struct {
 	ch        *resolvedChan
-	timestamp ptime.Time
+	timestamp ptime.SubnanoTime
 	tRead     time.Time
 	pair      *clockPair
 }
@@ -158,7 +159,20 @@ func (h *phcHandle) resolveChannels(cfgs []ChannelConfig) error {
 	return nil
 }
 
-func (h *phcHandle) enable(lg *slog.Logger) error {
+// Only an explicit request warrants a warning on fallback.
+func subnanoPolicy(setting *bool, clockName string) (request, warn bool) {
+	if setting != nil {
+		return *setting, *setting
+	}
+	return clockName == "jclark MCTC", false
+}
+
+func (h *phcHandle) enable(lg *slog.Logger, subnano *bool) error {
+	var name string
+	if subnano == nil {
+		name, _ = h.clk.ClockName()
+	}
+	requestSubnano, warn := subnanoPolicy(subnano, name)
 	indices := make([]uint32, len(h.chans))
 	for i := range h.chans {
 		indices[i] = h.chans[i].index
@@ -173,13 +187,20 @@ func (h *phcHandle) enable(lg *slog.Logger) error {
 				return fmt.Errorf("channel %q: failed to configure pin %d: %w", ch.name, ch.pin, err)
 			}
 		}
-		edges, err := h.clk.ExttsEnable(ch.index, true)
+		var err error
+		if requestSubnano {
+			ch.edges, ch.subnano, err = h.clk.ExttsEnableSubnano(ch.index)
+		} else {
+			ch.edges, err = h.clk.ExttsEnable(ch.index, true)
+		}
 		if err != nil {
 			return fmt.Errorf("channel %q: failed to enable external timestamping on index %d: %w", ch.name, ch.index, err)
 		}
-		ch.edges = edges
+		if warn && !ch.subnano {
+			lg.Warn("fractional timestamps unavailable, using whole nanoseconds", "channel", ch.name)
+		}
 		h.enabledIdx = append(h.enabledIdx, ch.index)
-		attrs := []any{"channel", ch.name, "index", ch.index, "edgesPerPulse", edges}
+		attrs := []any{"channel", ch.name, "index", ch.index, "edgesPerPulse", ch.edges, "subnano", ch.subnano}
 		if ch.hasPin {
 			attrs = append(attrs, "pin", ch.pin)
 		}
@@ -241,7 +262,7 @@ func (h *phcHandle) readWorker(ctx context.Context, lg *slog.Logger, evCh chan<-
 			}
 			continue
 		}
-		ts, idx, err := h.clk.ReadExtts()
+		ts, idx, err := h.clk.ReadExttsSubnano()
 		tRead := time.Now().UTC()
 		if err != nil {
 			if !errors.Is(err, syscall.EAGAIN) {
@@ -252,6 +273,10 @@ func (h *phcHandle) readWorker(ctx context.Context, lg *slog.Logger, evCh chan<-
 		ch, ok := h.byIndex[idx]
 		if !ok || stale {
 			continue
+		}
+		// The fractional word is reserved unless this channel negotiated it.
+		if !ch.subnano {
+			ts.NanoFrac = 0
 		}
 		var pair *clockPair
 		ms, err := h.clk.SysOffset(sysOffsetSamples)

@@ -10,6 +10,10 @@
 # either a device or the clock of a network interface.
 device = "/dev/ptp0"
 #interface = "eth0"
+# Request fractional timestamps using the non-standard PTP_TIMESTAMP_FRAC
+# kernel extension. By default only jclark MCTC is tried. If unsupported,
+# capture continues in whole nanoseconds. Only explicit true gives a warning.
+#subnano = true
 # The preferred sensor for the clock of the PHC itself.
 #sensor = "tcxo"
 

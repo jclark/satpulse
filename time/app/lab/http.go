@@ -283,7 +283,7 @@ var statusPageTmpl = template.Must(template.New("status").Funcs(template.FuncMap
 		}
 		return t.Format(time.RFC3339Nano)
 	},
-	"fmtPTime": func(t *ptime.Time) string {
+	"fmtPTime": func(t *ptime.SubnanoTime) string {
 		if t == nil {
 			return "-"
 		}

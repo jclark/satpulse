@@ -96,7 +96,7 @@ func run(ctx context.Context, lg *slog.Logger, cfg *Config, configPath string) e
 		}
 	}()
 
-	if err := phcH.enable(lg); err != nil {
+	if err := phcH.enable(lg, cfg.PHC.Subnano); err != nil {
 		return err
 	}
 
@@ -202,6 +202,7 @@ func buildMetadata(ver, session, instance string, cfg *Config, phcH *phcHandle, 
 			Name:       rc.name,
 			PHCIndex:   rc.index,
 			Edges:      rc.edges,
+			Subnano:    rc.subnano,
 			Oscillator: cc.Oscillator,
 			Sensor:     cc.Sensor,
 		}
@@ -260,7 +261,7 @@ func handlePulse(
 	recv := recvs[p.ch.cfgIndex]
 	if p.pair != nil {
 		prec = p.pair.precision
-		tPulse, step, stepped := tracker.update(p.timestamp, *p.pair)
+		tPulse, step, stepped := tracker.update(p.timestamp.Nano, *p.pair)
 		rec.TPulse = &tPulse
 		if stepped {
 			msg := fmt.Sprintf("PHC step detected: %s", step)

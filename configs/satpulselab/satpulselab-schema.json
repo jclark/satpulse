@@ -16,6 +16,10 @@
           "description": "Path of the PTP hardware clock device",
           "type": "string"
         },
+        "subnano": {
+          "description": "Request fractional timestamps (default on jclark MCTC only). Explicit true warns if unavailable.",
+          "type": "boolean"
+        },
         "interface": {
           "description": "Network interface whose PTP hardware clock is used",
           "type": "string"

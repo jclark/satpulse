@@ -26,6 +26,7 @@ type Config struct {
 type PHCConfig struct {
 	Device    string `toml:"device"`
 	Interface string `toml:"interface"`
+	Subnano   *bool  `toml:"subnano"`
 	Sensor    string `toml:"sensor"`
 }
 

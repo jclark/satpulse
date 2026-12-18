@@ -50,6 +50,19 @@ func (clk *Clock) Path() string {
 	return clk.path
 }
 
+// ClockName returns the kernel's clock_name for the open device, even
+// when it was opened through a symlink.
+func (clk *Clock) ClockName() (string, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(clk.fd, &st); err != nil {
+		return "", clk.wrapErr(err, "fstat")
+	}
+	dev := uint64(st.Rdev)
+	path := fmt.Sprintf("/sys/dev/char/%d:%d/clock_name", unix.Major(dev), unix.Minor(dev))
+	b, err := os.ReadFile(path)
+	return string(bytes.TrimSpace(b)), err
+}
+
 func (clk *Clock) ExttsAvailable(timeout time.Duration) bool {
 	pollFds := make([]unix.PollFd, 1)
 	pollFds[0].Fd = int32(clk.fd)
@@ -59,17 +72,34 @@ func (clk *Clock) ExttsAvailable(timeout time.Duration) bool {
 }
 
 func (clk *Clock) ReadExtts() (ptime.Time, uint32, error) {
+	event, err := clk.readExtts()
+	return ptpClockTimeToTimePHC(event.T), event.Index, err
+}
+
+// ReadExttsSubnano reads an external timestamp. NanoFrac is valid only for
+// channels for which ExttsEnableSubnano returned subnano=true.
+func (clk *Clock) ReadExttsSubnano() (ptime.SubnanoTime, uint32, error) {
+	event, err := clk.readExtts()
+	t := ptime.SubnanoTime{
+		Nano: ptpClockTimeToTimePHC(event.T),
+		// The patched kernel uses the reserved word as signed nsec_frac.
+		NanoFrac: float64(int32(event.T.Reserved)) * 0x1p-32,
+	}
+	return t, event.Index, err
+}
+
+func (clk *Clock) readExtts() (unix.PtpExttsEvent, error) {
 	event := unix.PtpExttsEvent{}
 	size := int(unsafe.Sizeof(event))
 	buf := unsafe.Slice((*byte)(unsafe.Pointer(&event)), size)
 	n, err := unix.Read(clk.fd, buf)
 	if err != nil {
-		return 0, 0, clk.wrapErr(err, "read")
+		return unix.PtpExttsEvent{}, clk.wrapErr(err, "read")
 	}
 	if n != size {
-		return 0, 0, clk.wrapErr(fmt.Errorf("unexpected number of bytes %d (expected %d)", n, size), "read")
+		return unix.PtpExttsEvent{}, clk.wrapErr(fmt.Errorf("unexpected number of bytes %d (expected %d)", n, size), "read")
 	}
-	return ptpClockTimeToTimePHC(event.T), event.Index, nil
+	return event, nil
 }
 
 // This is only safe when any ReadWorker has closed its tsEvents channel
@@ -119,41 +149,62 @@ func (clk *Clock) HasPins() bool {
 }
 
 func (clk *Clock) ExttsEnable(chanIndex uint32, enabled bool) (edges int, err error) {
-	rq := unix.PtpExttsRequest{Index: chanIndex}
 	if !enabled {
-		err = clk.exttsRequest(clk.fd, &rq)
-		return
+		return 0, clk.exttsRequest(&unix.PtpExttsRequest{Index: chanIndex})
 	}
-	// The list of flags to try to use when enabling external timestamping, in order of preference.
-	var tryFlagsList = []uint32{
-		// First preference is to timestamp just the rising edge
-		unix.PTP_RISING_EDGE,
-		// Next preference is to timestamp both edges
-		unix.PTP_RISING_EDGE | unix.PTP_FALLING_EDGE,
-		// Final preference is to not know what edges will be timestamped.
-		// It will make exttsRequest use the older PTP_EXTTS_REQUEST ioctl.
-		// It is only needed to deal with a kernel issue.
-		0,
+	return enableExtts(chanIndex, 0, clk.exttsRequest)
+}
+
+// Non-standard Linux PTP extension, jclark/linux commit 23169f571cbe.
+const ptpTimestampFrac = 1 << 5
+
+// ExttsEnableSubnano requests fractional external timestamps, falling back
+// to ordinary timestamps if the kernel or driver lacks the extension.
+func (clk *Clock) ExttsEnableSubnano(chanIndex uint32) (edges int, subnano bool, err error) {
+	return enableExttsSubnano(chanIndex, clk.exttsRequest)
+}
+
+func enableExttsSubnano(index uint32, request func(*unix.PtpExttsRequest) error) (edges int, subnano bool, err error) {
+	edges, err = enableExtts(index, ptpTimestampFrac, request)
+	if err == nil {
+		return edges, true, nil
 	}
-	for _, flags := range tryFlagsList {
-		rq.Flags = unix.PTP_ENABLE_FEATURE | flags
-		err = clk.exttsRequest(clk.fd, &rq)
+	if errors.Is(err, unix.ENOTTY) {
+		// REQUEST2 itself is unavailable.
+		return 0, false, request(&unix.PtpExttsRequest{Index: index, Flags: unix.PTP_ENABLE_FEATURE})
+	}
+	// Unknown flag or unsupported driver.
+	if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return 0, false, err
+	}
+	edges, err = enableExtts(index, 0, request)
+	return edges, false, err
+}
+
+func enableExtts(index, extra uint32, request func(*unix.PtpExttsRequest) error) (int, error) {
+	// Prefer rising only, then both edges. REQUEST2 requires an edge.
+	for _, flags := range []uint32{unix.PTP_RISING_EDGE, unix.PTP_RISING_EDGE | unix.PTP_FALLING_EDGE} {
+		rq := unix.PtpExttsRequest{Index: index, Flags: unix.PTP_ENABLE_FEATURE | flags | extra}
+		err := request(&rq)
 		if err == nil {
-			edges = bits.OnesCount32(flags)
-			break
+			return bits.OnesCount32(flags), nil
 		}
 		if !errors.Is(err, unix.EOPNOTSUPP) {
-			break
+			return 0, err
 		}
 	}
-	return
+	// The legacy ioctl ignores unknown flags and cannot guarantee a fraction.
+	if extra != 0 {
+		return 0, unix.EOPNOTSUPP
+	}
+	return 0, request(&unix.PtpExttsRequest{Index: index, Flags: unix.PTP_ENABLE_FEATURE})
 }
 
 // exttsRequest does either a PTP_EXTTS_REQUEST2 or a PTP_EXTTS_REQUEST ioctl, wrapping any error
 // We are not trying to deal with older kernels that do not support PTP_EXTTS_REQUEST2 properly,
 // (since that would require us not to use any of the unix.IoctlPtp functions).
 // We are just trying to fix an issue with CM4/CM5 on some kernel versions (e.g. 6.16.7).
-func (clk *Clock) exttsRequest(fd int, req *unix.PtpExttsRequest) error {
+func (clk *Clock) exttsRequest(req *unix.PtpExttsRequest) error {
 	// PTP_EXTTS_REQUEST2 is always strict: meaning that if we specify the edges we want to timestamp,
 	// the driver will return EOPNOTSUPP if it cannot support that exactly.
 	// PTP_EXTTS_REQUEST is not strict: the edges are just a hint.
@@ -169,10 +220,10 @@ func (clk *Clock) exttsRequest(fd int, req *unix.PtpExttsRequest) error {
 		req2 := *req
 		req2.Flags |= unix.PTP_STRICT_FLAGS
 		// use PTP_EXTTS_REQUEST2 ioctl
-		return clk.wrapErr(unix.IoctlPtpExttsRequest(fd, &req2), "ioctl(PTP_EXTTS_REQUEST2)")
+		return clk.wrapErr(unix.IoctlPtpExttsRequest(clk.fd, &req2), "ioctl(PTP_EXTTS_REQUEST2)")
 	} else {
 		// use older PTP_EXTTS_REQUEST ioctl
-		return clk.wrapErr(ioctlPtpExttsRequest(fd, req), "ioctl(PTP_EXTTS_REQUEST)")
+		return clk.wrapErr(ioctlPtpExttsRequest(clk.fd, req), "ioctl(PTP_EXTTS_REQUEST)")
 	}
 }
 

@@ -79,6 +79,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "subnano": {
+            "description": "Whether fractional timestamps were enabled for this channel",
+            "type": "boolean"
+          },
           "edges": {
             "description": "Number of edges of each pulse that are timestamped",
             "type": "integer"

@@ -37,6 +37,18 @@ func (clk *Clock) Path() string {
 	panic(ErrNotSupported)
 }
 
+func (clk *Clock) ClockName() (string, error) {
+	panic(ErrNotSupported)
+}
+
+func (clk *Clock) ExttsEnableSubnano(chanIndex uint32) (edges int, subnano bool, err error) {
+	panic(ErrNotSupported)
+}
+
+func (clk *Clock) ReadExttsSubnano() (ptime.SubnanoTime, uint32, error) {
+	panic(ErrNotSupported)
+}
+
 func (clk *Clock) ExttsAvailable(timeout time.Duration) bool {
 	panic(ErrNotSupported)
 }
