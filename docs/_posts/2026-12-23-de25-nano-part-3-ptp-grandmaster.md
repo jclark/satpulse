@@ -1,6 +1,6 @@
 ---
 title: "DE25-Nano part 3: PTP grandmaster"
-date: 2026-12-22 21:25:00 +0700
+date: 2026-12-23 06:50:00 +0700
 series: de25-nano
 ---
 
@@ -138,6 +138,19 @@ Most of these bugs are things not working at all,
 rather than things failing occasionally:
 the driver had code (often copied over from other products),
 but it had apparently never actually been tested on the relevant hardware.
+These have now all been accepted upstream apart from the TF-A patch.
+
+* Wiring up the SoC signals
+  * [net: stmmac: dwmac-socfpga: route the auxiliary snapshot trigger from the FPGA](https://lore.kernel.org/all/cover.1797033254.git.jjc@jclark.com/)
+* External timestamping
+  * [net: stmmac: xgmac: deliver external timestamp events](https://lore.kernel.org/all/cover.1797505982.git.jjc@jclark.com/)
+  * [net: stmmac: dwmac-socfpga: complete cross-timestamp on ATSNS](https://lore.kernel.org/all/20261211123621.939253-1-jjc@jclark.com/)
+* Periodic output
+  * [net: stmmac: xgmac: fix disabling flexible PPS output](https://lore.kernel.org/all/20261205092716.17734-1-jjc@jclark.com/)
+  * [net: stmmac: xgmac: fix flexible PPS outputs 1-3 before core 3.20](https://lore.kernel.org/all/20261217120421.1533890-1-jjc@jclark.com/)
+* External PHC clock
+  * [net: stmmac: dwmac-socfpga: fix FPGA PTP clock select on Arria 10 and later](https://lore.kernel.org/all/20261213131847.1084001-1-jjc@jclark.com/)
+  * [fix(intel): allow TSN_GLOBAL access on Agilex 5](https://review.trustedfirmware.org/c/TF-A/trusted-firmware-a/+/57900) (TF-A)
 
 I would not have been able to fix these bugs without AI assistance.
 The current generation of AI coding assistants is astonishingly good at finding and fixing kernel bugs.
@@ -151,18 +164,6 @@ This deserves a post of its own.
 A big thank you to the stmmac maintainer, Maxime Chevallier, for his heroic efforts
 in maintaining this thing,
 and to the hugely overworked netdev maintainers.
-
-* Wiring up the SoC signals
-  * [net: stmmac: dwmac-socfpga: route the auxiliary snapshot trigger from the FPGA](https://lore.kernel.org/all/cover.1797033254.git.jjc@jclark.com/) - accepted
-* External timestamping
-  * [net: stmmac: xgmac: deliver external timestamp events](https://lore.kernel.org/all/cover.1797505982.git.jjc@jclark.com/) - accepted
-  * [net: stmmac: dwmac-socfpga: complete cross-timestamp on ATSNS](https://lore.kernel.org/all/20261211123621.939253-1-jjc@jclark.com/) - accepted
-* Periodic output
-  * [net: stmmac: xgmac: fix disabling flexible PPS output](https://lore.kernel.org/all/20261205092716.17734-1-jjc@jclark.com/) - accepted
-  * [net: stmmac: xgmac: fix flexible PPS outputs 1-3 before core 3.20](https://lore.kernel.org/all/20261217120421.1533890-1-jjc@jclark.com/) - reviewed
-* External PHC clock
-  * [net: stmmac: dwmac-socfpga: fix FPGA PTP clock select on Arria 10 and later](https://lore.kernel.org/all/20261213131847.1084001-1-jjc@jclark.com/) - accepted
-  * [fix(intel): allow TSN_GLOBAL access on Agilex 5](https://review.trustedfirmware.org/c/TF-A/trusted-firmware-a/+/57900) (TF-A)
 
 ## What's next
 
