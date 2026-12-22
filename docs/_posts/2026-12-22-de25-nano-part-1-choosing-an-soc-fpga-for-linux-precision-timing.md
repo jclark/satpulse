@@ -2,8 +2,16 @@
 title: "DE25-Nano part 1: choosing an SoC FPGA for Linux precision timing"
 date: 2026-12-22 11:10:00 +0700
 header:
-  image: /assets/images/de25-nano-board.jpg
   teaser: /assets/images/de25-nano-board.jpg
+gallery:
+  - url: /assets/images/de25-nano-box.jpg
+    image_path: /assets/images/de25-nano-box.jpg
+    alt: "The DE25-Nano box"
+    title: "The DE25-Nano box"
+  - url: /assets/images/de25-nano-board.jpg
+    image_path: /assets/images/de25-nano-board.jpg
+    alt: "The DE25-Nano board"
+    title: "The DE25-Nano board"
 ---
 
 My [Terasic DE25-Nano](https://www.terasic.com.tw/cgi-bin/page/archive.pl?Language=English&No=1384) arrived a month ago.
@@ -12,7 +20,7 @@ I will have many exciting things to share,
 but much of it is still cooking,
 and there is way more than will fit in a single blog post.
 
-![The DE25-Nano box](/assets/images/de25-nano-box.jpg)
+{% include gallery %}
 
 So I'm going to make this into a series.
 In this post, I want to talk about why I chose the DE25-Nano.
