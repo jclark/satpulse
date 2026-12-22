@@ -79,7 +79,13 @@ The closest AMD alternatives are the Kria KV260 and KR260
 The KV260 is $300, and the KR260 is $450 from DigiKey
 (although neither are in stock).
 The KV260 is rather lacking in GPIO pins.
-Their ARM cores are much slower: 4 x A53.
+The KV260 and KR260 are part of the Zynq UltraScale+ family,
+which is built on a much older process node than Agilex 3 and 5.
+The UltraScale+ is built using the TSMC 16nm node, which dates from around 2015,
+whereas the Agilex 5 is using the Intel 7 node,
+roughly equivalent to TSMC 7nm.
+This makes a big difference for the SoC side:
+the ARM cores are much slower (4 x A53).
 But the real deal-breaker is that the MAC is the Cadence GEM,
 and its Linux driver has no support for external timestamping.
 
