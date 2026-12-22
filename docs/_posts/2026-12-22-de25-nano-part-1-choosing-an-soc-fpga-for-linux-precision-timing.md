@@ -21,12 +21,11 @@ I will have many exciting things to share,
 but much of it is still cooking,
 and there is way more than will fit in a single blog post.
 
+{% include series.html %}
+
 {% include gallery %}
 
-So I'm going to make this into a series.
 In this post, I want to talk about why I chose the DE25-Nano.
-
-{% include series.html %}
 
 I know of no SBC (other than the Raspberry Pi CM4/CM5, which isn't strictly an SBC)
 that is actually designed to support external timestamping.
