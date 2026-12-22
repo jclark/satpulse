@@ -159,3 +159,9 @@ and to the hugely overworked netdev maintainers.
 * External PHC clock
   * [net: stmmac: dwmac-socfpga: fix FPGA PTP clock select on Arria 10 and later](https://lore.kernel.org/all/20261213131847.1084001-1-jjc@jclark.com/) - accepted
   * [fix(intel): allow TSN_GLOBAL access on Agilex 5](https://review.trustedfirmware.org/c/TF-A/trusted-firmware-a/+/57900) (TF-A)
+
+## What's next
+
+There is still lots more to come in this series.
+In the next post, I will build my own PTP hardware clock in the FPGA:
+sort of a cross between a [NetTimeLogic PPS Analyzer](https://www.nettimelogic.com/tools-pps-analyzer.php) and an [OCP Time Card](https://github.com/Time-Appliances-Project/Time-Card).
