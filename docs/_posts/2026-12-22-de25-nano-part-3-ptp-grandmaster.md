@@ -1,5 +1,6 @@
 ---
 title: "DE25-Nano part 3: PTP grandmaster"
+date: 2026-12-22 21:25:00 +0700
 series: de25-nano
 ---
 
@@ -52,7 +53,7 @@ There are quite a number of moving parts in getting this to work.
   When the property is present, the driver configures the relevant register
   (TSN_GLOBAL).
   This register is in a region protected by the ARM firmware (TF-A),
-  and the kernel can only modify them by going through the firmware.
+  and the kernel can only modify it by going through the firmware.
 * Pins 1 and 3 on both headers are the preferred pins for connecting to a PLL.
   The user specifies which pin to connect using the de25-fpga script.
   The script writes a device tree overlay including the `altr,f2h_ptp_ref_clk` property
