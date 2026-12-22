@@ -1,5 +1,6 @@
 ---
 title: "DE25-Nano part 2: creating a Debian image"
+series: de25-nano
 header:
   image: /assets/images/de25-nano-hdmi-console.png
   teaser: /assets/images/de25-nano-hdmi-console.png
@@ -16,6 +17,8 @@ I should say up front that this work was done with AI assistance
 (as was everything in this series).
 This post has been written entirely by me
 (although I had AI check it for errors).
+
+{% include series.html %}
 
 ## Mainline Linux
 

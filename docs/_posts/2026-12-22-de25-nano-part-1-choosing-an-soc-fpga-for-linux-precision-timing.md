@@ -1,6 +1,7 @@
 ---
 title: "DE25-Nano part 1: choosing an SoC FPGA for Linux precision timing"
 date: 2026-12-22 11:10:00 +0700
+series: de25-nano
 header:
   teaser: /assets/images/de25-nano-board.jpg
 gallery:
@@ -24,6 +25,8 @@ and there is way more than will fit in a single blog post.
 
 So I'm going to make this into a series.
 In this post, I want to talk about why I chose the DE25-Nano.
+
+{% include series.html %}
 
 I know of no SBC (other than the Raspberry Pi CM4/CM5, which isn't strictly an SBC)
 that is actually designed to support external timestamping.

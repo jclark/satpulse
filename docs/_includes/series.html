@@ -1,0 +1,21 @@
+{%- assign series_posts = site.posts | where: "series", page.series | reverse -%}
+{%- assign series_meta = site.data.series[page.series] -%}
+{%- if series_posts.size > 1 -%}
+<p>This is part of a series{% if series_meta.label %} {{ series_meta.label }}{% endif %}:</p>
+<ul>
+{%- for post in series_posts %}
+  {%- assign item_title = post.title -%}
+  {%- if series_meta.prefix -%}
+    {%- assign item_title = item_title | replace_first: series_meta.prefix, "Part " -%}
+  {%- endif -%}
+  {%- if post.url == page.url %}
+  <li>{{ item_title }} (this post)</li>
+  {%- else %}
+  <li><a href="{{ post.url | relative_url }}">{{ item_title }}</a></li>
+  {%- endif %}
+{%- endfor %}
+{%- if series_meta.ongoing %}
+  <li>&hellip;</li>
+{%- endif %}
+</ul>
+{%- endif -%}

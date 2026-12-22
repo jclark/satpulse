@@ -1,5 +1,6 @@
 ---
 title: "DE25-Nano part 3: PTP grandmaster"
+series: de25-nano
 ---
 
 The basic concept does work as I had hoped:
@@ -21,6 +22,8 @@ I believe this can be fixed.
 
 My [de25-nano-debian](https://github.com/jclark/de25-nano-debian) repo includes all the details of how to set things up.
 In this post, I want to focus on the two things that were a big surprise to me.
+
+{% include series.html %}
 
 ## External PHC clock
 
