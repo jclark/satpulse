@@ -1,5 +1,6 @@
 ---
 title: "DE25-Nano part 1: choosing an SoC FPGA for Linux precision timing"
+date: 2026-12-22 11:10:00 +0700
 header:
   image: /assets/images/de25-nano-board.jpg
   teaser: /assets/images/de25-nano-board.jpg
