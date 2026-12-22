@@ -1,5 +1,6 @@
 ---
 title: "DE25-Nano part 2: creating a Debian image"
+date: 2026-12-22 20:55:00 +0700
 series: de25-nano
 header:
   image: /assets/images/de25-nano-hdmi-console.png
