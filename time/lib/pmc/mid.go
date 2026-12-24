@@ -175,12 +175,7 @@ func (TimePropertiesDS) MgmtID() MgmtID {
 
 type GrandmasterSettingsMsg = MgmtMsgWithValue[MgmtValue[GrandmasterSettings]]
 
-type GrandmasterSettings struct {
-	ClockQuality ptpmsg.ClockQuality
-	UTCOffset    int16
-	TimeFlags    ptpmsg.TimeFlags
-	TimeSource   ptpmsg.TimeSource
-}
+type GrandmasterSettings ptpmsg.GrandmasterSettings
 
 func (GrandmasterSettings) MgmtID() MgmtID {
 	return MIDGrandmasterSettings
