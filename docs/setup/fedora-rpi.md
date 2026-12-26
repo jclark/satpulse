@@ -268,17 +268,8 @@ The fan controller needs the `emc2305` module. To load the module right away use
 sudo modprobe emc2305
 ```
 
-To ensure the module is loaded on boot, create a file `/etc/modules-load.d/fan.conf` containing the line
-
-```
-emc2305
-```
-
 When the fan controller is recognized, you should see a file ` /sys/class/thermal/cooling_device0`. If you have a fan,
 the difference will be immediately audible.
-
-TODO: The emc2305 module is not autoloading because the emc2305 driver is missing an of_device_id table. Need
-to test a [patch](https://github.com/jclark/linux/commit/f951d73adebd5a69a603fd77e0a9cf8d60b75e48).
 
 ### UART
 
