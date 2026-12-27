@@ -4,21 +4,21 @@ title: Installing and configuring Fedora on the CM4
 
 ## Fedora compared to Raspberry Pi OS
 
-Fedora added support for the Raspberry Pi 4 (including the CM4) with release 37. At the time of writing (September 2025) the current version is release 42. It's less mature on the CM4 than Raspberry Pi OS, which is the offical OS for the Raspberry Pi.
+Fedora supports the Raspberry Pi 4 (including the CM4) with all currently supported releases. It's less mature on the CM4 than Raspberry Pi OS, which is the offical OS for the Raspberry Pi, but support is improving all the time.
 
 Fedora has some advantages, which I think give it the potential in the long-term to be a better platform than Raspberry Pi OS.
 
 * Fedora has a strong [upstream focus](https://docs.fedoraproject.org/en-US/package-maintainers/Staying_Close_to_Upstream_Projects/), particularly for the kernel.
-* RedHat has strong expertise PTP and NTP. In particular, the maintainer of [chrony](https://chrony-project.org/) (an NTP implementation) works for RedHat.
+* Red Hat has strong expertise PTP and NTP. In particular, the maintainer of [chrony](https://chrony-project.org/) (an NTP implementation) works for Red Hat.
 * Fedora includes [Cockpit](https://cockpit-project.org/), which is a very nice web interface for server administration.
-* Fedora has an IoT variant; this provides a [non-traditional immutable approach](https://docs.fedoraproject.org/en-US/iot/) to an OS, which could be a more robust approach when a CM4 is being used as a PTP or NTP appliance (although I haven't tried this yet).
+* Fedora has an IoT variant; this provides a [non-traditional immutable approach](https://docs.fedoraproject.org/en-US/iot/) to an OS, which could be a more robust approach when a CM4 is being used as a PTP or NTP appliance, which is actively supported on Raspberry Pi devices.
 
 Fedora currently has some disadvantages compared to Raspberry Pi OS
 
-* the documentation specific to the Raspberry Pi and particularly the CM4 is not as good (this page is trying to help with that)
-* it relies on u-boot, which assumes that primary UART (`dev/ttyAMA0`) will be used as a serial console;
-  this is a big problem if you are using a GPS hat that is designed also to use the primary UART
-* it boots a lot slower
+* The [documentation specific to the Raspberry Pi](https://docs.fedoraproject.org/en-US/quick-docs/raspberry-pi/) and particularly the CM4 is not as good (this page is trying to help with that).
+* It relies on u-boot, which assumes that primary UART (`dev/ttyAMA0`) will be used as a serial console;
+  this is a big problem if you are using a GPS hat that is designed also to use the primary UART.
+* It boots a lot slower (due to larger kernels, and wider hardware support).
 
 Fedora always has the latest version of chrony and chrony can make use of the CM4's PTP hardware support for NTP,
 without needing SatPulse.
@@ -214,9 +214,9 @@ Note that you shouldn't do the manual setup over ssh while the normal setup proc
 
 ## CM4-specific setup
 
-After making the changes in this section, I recommend shutting down (with `shutdown -h now`) and power cycling.
+A reboot is necessary after making the changes in this section.
 
-TODO: Not sure if this is strictly necessary, but I had problems when I just rebooted without power cycling.
+All the following configuration is optional for all currently supported versions of Fedora (F-44 and later).
 
 ### Enable use of config.txt
 
@@ -233,9 +233,6 @@ Next, create `/etc/u-boot.conf` with the line
 ```
 FirmwareDT=True
 ```
-
-TODO: I had problems switching back to use the kernel device tree. Should be just a matter of
-restoring the `/boot/dtb` link and removing `/etc/u-boot.conf`, but that didn't appear to work for me.
 
 ### Realtime clock
 
@@ -271,17 +268,8 @@ The fan controller needs the `emc2305` module. To load the module right away use
 sudo modprobe emc2305
 ```
 
-To ensure the module is loaded on boot, create a file `/etc/modules-load.d/fan.conf` containing the line
-
-```
-emc2305
-```
-
 When the fan controller is recognized, you should see a file ` /sys/class/thermal/cooling_device0`. If you have a fan,
 the difference will be immediately audible.
-
-TODO: The emc2305 module is not autoloading because the emc2305 driver is missing an of_device_id table. Need
-to test a [patch](https://github.com/jclark/linux/commit/f951d73adebd5a69a603fd77e0a9cf8d60b75e48).
 
 ### UART
 
